@@ -1,0 +1,105 @@
+namespace switchyard
+
+/// Git is the only repository engine. Keep operands as individual argv entries, including
+/// pathspecs, and preserve the caller's credential helpers and SSH agent.
+struct Git {
+    env: Vec<str> = []
+    home: str = ""
+}
+
+@derive(Show)
+struct Problem { message: str }
+
+fn git_host() -> Git needs { std.sys.Env } {
+    let vars: Vec<str> = []
+    for (key, value) in std.sys.Env.vars() {
+        let k = std.text.ascii_upper_str(key)
+        if k == "GIT_DIR" || k == "GIT_WORK_TREE" || k == "GIT_INDEX_FILE"
+            || k == "GIT_COMMON_DIR" || k == "GIT_PREFIX" || k == "GIT_OBJECT_DIRECTORY"
+            || k == "GIT_ALTERNATE_OBJECT_DIRECTORIES" || k == "GIT_TERMINAL_PROMPT"
+            || k == "GIT_EDITOR" || k == "GIT_SEQUENCE_EDITOR" || k == "LC_ALL"
+            || k.starts_with("BLOOD_") { continue }
+        vars.push("$key=$value")
+    }
+    vars.push("GIT_TERMINAL_PROMPT=0")
+    vars.push("GIT_EDITOR=true")
+    vars.push("GIT_SEQUENCE_EDITOR=true")
+    vars.push("LC_ALL=C")
+    let home = std.sys.Env.var(if std.os.target() is .Windows { "USERPROFILE" } else { "HOME" }) ?? ""
+    Git { env: vars, home }
+}
+
+fn clipped(s: str, limit: u64) -> str {
+    if s.len() <= limit { return s.clone() }
+    let head = s[0..s.floor_char_boundary(limit)]
+    "$head…"
+}
+
+fn single_line(s: str) -> str {
+    s.replace("\n", " ↵ ").replace("\r", "").replace("\t", "  ")
+}
+
+fn short_id(oid: str) -> str {
+    oid[0..oid.floor_char_boundary(std.num.min(8u64, oid.len()))].clone()
+}
+
+fn filename(path: str) -> str { std.path.file_name(path) ?? path.clone() }
+
+fn command(g: Git, root: str, args: [str], budget: u64) -> std.sys.Command {
+    let cmd = std.sys.command("git")
+    cmd.env = .Some(g.env.clone())
+    cmd.timeout_ns = budget * 1000000000
+    cmd.args = ["--no-pager", "--literal-pathspecs", "-c", "color.ui=false",
+        "-c", "core.quotePath=false", "-c", "log.showSignature=false", "-C", root.clone()]
+    for a in args { std.sys.arg(mut cmd, a) }
+    cmd
+}
+
+/// Only display-only content (a patch or a log) can tolerate lossy decoding. An invalid
+/// byte in an actionable path must never turn into a different filename during staging.
+@derive(Copy, Eq)
+enum Capture { Records, Display, Untracked }
+
+fn execute(g: Git, root: str, args: [str], capture: Capture = .Records,
+        budget: u64 = 30) -> str needs { std.sys.Process } fails { Problem } {
+    let display = capture != Capture.Records
+    if root.is_empty() || args.is_empty() { fail Problem { message: "Choose a repository folder." } }
+    let cmd = command(g, root, args, budget)
+    let max_bytes: u64 = if display { 4194304 } else { 33554432 }
+    let out = std.sys.run_bytes(cmd, max_bytes) catch {
+        std.sys.IoError { kind: .TimedOut, .. } => fail Problem { message: "Git timed out. Refresh to check the repository." }
+        std.sys.IoError { .. } => fail Problem { message: "Could not run Git. Check that Git is installed and on PATH." }
+    }
+    if out.timed_out { fail Problem { message: "Git timed out. Refresh to check the repository." } }
+    if out.truncated {
+        if display && args[0] == "diff" {
+            return "${std.text.from_utf8_lossy(out.stdout)}\n\n… Preview limited to 4 MiB."
+        }
+        fail Problem { message: "Git returned too much data. Narrow the branch or history selection." }
+    }
+    let ok = match out.status {
+        .Code { code } => code == 0 || (capture == Capture.Untracked && code == 1)
+        _ => false
+    }
+    if !ok {
+        let message = std.text.from_utf8_lossy(out.stderr).trim()
+        if message.is_empty() { message = std.text.from_utf8_lossy(out.stdout).trim() }
+        if message.is_empty() { message = "git ${args[0]} did not finish successfully." }
+        fail Problem { message: clipped(message, 3200) }
+    }
+    if display { return std.text.from_utf8_lossy(out.stdout) }
+    std.text.from_utf8(out.stdout) catch {
+        std.Malformed { .. } => fail Problem { message: "Git returned a non-UTF-8 path. Rename it before editing this repository." }
+    }
+}
+
+fn resolve_root(g: Git, path: str) -> str needs { std.sys.Process } fails { Problem } {
+    let folder = if path == "~" && !g.home.is_empty() { g.home.clone() }
+        else if path.starts_with("~/") && !g.home.is_empty() { "${g.home}${path[1..path.len()]}" }
+        else { path.clone() }
+    let raw = execute(g, folder, ["rev-parse", "--show-toplevel"])?
+    // Git terminates this output with a single newline. Spaces are part of the path.
+    let root = raw.strip_suffix("\n") ?? raw.clone()
+    if root.is_empty() { fail Problem { message: "This folder has no working tree." } }
+    root
+}

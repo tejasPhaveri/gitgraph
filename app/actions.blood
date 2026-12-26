@@ -1,0 +1,232 @@
+namespace switchyard
+
+@derive(Copy, Eq)
+enum Verb {
+    Stage, Unstage, StageAll, UnstageAll, Commit, Stash, ApplyStash,
+    Switch, Track, Create, Rename, Delete, Merge, Rebase, Pick, Revert, Detach, Tag,
+    NewTree, LinkTree, RemoveTree, LockTree, UnlockTree,
+    Fetch, Pull, Push, ContinueOp, AbortOp
+}
+
+/// target is chosen from the snapshot, value is user input. Keep the original HEAD
+/// and target object so an out-of-date dialog can't silently operate on a new branch.
+struct Action {
+    verb: Verb
+    target: str = ""
+    value: str = ""
+    path: str = ""
+    file: Change = Change {}
+    hunk: u64 = 0
+    oid: str = ""
+    branch: str = ""
+    expected: str = ""
+    index_state: str = ""
+}
+
+fn action(r: Snapshot, verb: Verb, target: str = "") -> Action {
+    let guard = if verb == Verb.Commit || verb == Verb.UnstageAll { r.index_state.clone() } else { "" }
+    Action { verb, target: target.clone(), oid: r.oid.clone(), branch: r.branch.clone(), index_state: guard }
+}
+
+fn Verb.label(v: Verb) -> str {
+    match v {
+        .Stage => "Stage file"
+        .Unstage => "Unstage file"
+        .StageAll => "Stage all"
+        .UnstageAll => "Unstage all"
+        .Commit => "Commit staged"
+        .Stash => "Stash changes"
+        .ApplyStash => "Apply stash"
+        .Switch => "Switch branch"
+        .Track => "Track branch"
+        .Create => "Create branch"
+        .Rename => "Rename branch"
+        .Delete => "Delete branch"
+        .Merge => "Merge"
+        .Rebase => "Rebase"
+        .Pick => "Cherry-pick"
+        .Revert => "Revert commit"
+        .Detach => "Check out commit"
+        .Tag => "Create tag"
+        .NewTree => "New worktree"
+        .LinkTree => "Link worktree"
+        .RemoveTree => "Remove worktree"
+        .LockTree => "Lock worktree"
+        .UnlockTree => "Unlock worktree"
+        .Fetch => "Fetch"
+        .Pull => "Pull"
+        .Push => "Push"
+        .ContinueOp => "Continue"
+        .AbortOp => "Abort"
+    }
+}
+
+fn success_message(a: Action) -> str {
+    if a.hunk != 0 { return if a.verb == Verb.Stage { "Staged one hunk" } else { "Unstaged one hunk" } }
+    match a.verb {
+        .Stage => "Staged ${single_line(a.file.path)}"
+        .Unstage => "Unstaged ${single_line(a.file.path)}"
+        .StageAll => "Staged all changes"
+        .UnstageAll => "Unstaged all changes"
+        .Commit => "Committed staged changes"
+        .Stash => "Saved changes to stash"
+        .ApplyStash => "Applied stash and kept the original"
+        .Switch => "Switched to ${a.target}"
+        .Track | .Create => "Created and switched to ${a.value.trim()}"
+        .Rename => "Renamed ${a.target} to ${a.value.trim()}"
+        .Delete => "Deleted local branch ${a.target}"
+        .Merge => "Merge complete"
+        .Rebase => "Rebase complete"
+        .Pick => "Cherry-picked ${short_id(a.target)}"
+        .Revert => "Reverted ${short_id(a.target)}"
+        .Detach => "Checked out ${short_id(a.target)}"
+        .Tag => "Created tag ${a.value.trim()}"
+        .NewTree | .LinkTree => "Created worktree ${filename(a.path)}"
+        .RemoveTree => "Removed worktree ${filename(a.target)}"
+        .LockTree => "Locked worktree ${filename(a.target)}"
+        .UnlockTree => "Unlocked worktree ${filename(a.target)}"
+        .Fetch => "Fetched all remotes"
+        .Pull => "Up to date with upstream"
+        .Push => "Pushed to ${a.target}/${a.value.trim()}"
+        .ContinueOp => "${a.target} continued"
+        .AbortOp => "${a.target} aborted"
+    }
+}
+
+fn is_branch_input(v: Verb) -> bool {
+    v == Verb.Create || v == Verb.Track || v == Verb.Rename || v == Verb.NewTree
+}
+
+fn ref_check(g: Git, root: str, value: str, tag: bool) needs { std.sys.Process } fails { Problem } {
+    if value.is_empty() || value.starts_with("-") || value.contains("@{") || value == "HEAD" {
+        fail Problem { message: "Choose a valid Git name." }
+    }
+    let prefix = if tag { "refs/tags" } else { "refs/heads" }
+    let _ = execute(g, root, ["check-ref-format", "$prefix/$value"]) catch {
+        Problem { .. } => fail Problem { message: "Git does not accept “$value” as a name." }
+    }
+}
+
+fn operation_cmd(name: str) -> str fails { Problem } {
+    match name {
+        "Merge" => "merge"
+        "Rebase" => "rebase"
+        "Cherry-pick" => "cherry-pick"
+        "Revert" => "revert"
+        _ => fail Problem { message: "The operation is no longer active." }
+    }
+}
+
+fn action_args(a: Action) -> Vec<str> fails { Problem } {
+    let ref = a.target
+    let name = a.value.trim()
+    let args: Vec<str> = []
+    match a.verb {
+        .Stage | .Unstage => {
+            if a.file.path.is_empty() { fail Problem { message: "Choose a changed file." } }
+            args = if a.verb == Verb.Stage { ["add", "-A", "--"] } else { ["reset", "-q", "--"] }
+            paths(mut args, a.file)
+        }
+        .StageAll => args = ["add", "-A", "--", "."]
+        .UnstageAll => args = ["reset", "-q", "--", "."]
+        .Commit => {
+            if name.is_empty() { fail Problem { message: "Enter a commit message." } }
+            args = ["commit", "-m", name.clone()]
+        }
+        .Stash => {
+            args = ["stash", "push", "--include-untracked"]
+            if !name.is_empty() { args.push("-m"); args.push(name.clone()) }
+        }
+        .ApplyStash => args = ["stash", "apply", ref.clone()]
+        .Switch => args = ["switch", "--no-guess", "--", ref.clone()]
+        .Track => args = ["switch", "--track", "-c", name.clone(), "--", ref.clone()]
+        .Create => {
+            args = ["switch", "--no-track", "-c", name.clone()]
+            if !ref.is_empty() && !(a.oid.is_empty() && ref == "HEAD") { args.push("--"); args.push(ref.clone()) }
+        }
+        .Rename => args = ["branch", "-m", "--", ref.clone(), name.clone()]
+        .Delete => args = ["branch", "-d", "--", ref.clone()]
+        .Merge => args = ["merge", "--no-edit", "--", ref.clone()]
+        .Rebase => args = ["rebase", "--", ref.clone()]
+        .Pick => args = ["cherry-pick", "--", ref.clone()]
+        .Revert => args = ["revert", "--no-edit", "--", ref.clone()]
+        .Detach => args = ["switch", "--detach", "--", ref.clone()]
+        .Tag => args = ["tag", "--", name.clone(), ref.clone()]
+        .NewTree | .LinkTree => {
+            if a.path.is_empty() || !std.path.OsPath.from_str(a.path).is_absolute() {
+                fail Problem { message: "Choose an absolute path for the new worktree." }
+            }
+            args = ["worktree", "add"]
+            if a.verb == Verb.NewTree {
+                args.push("--no-track")
+                args.push("-b")
+                args.push(name.clone())
+            }
+            args.push("--")
+            args.push(a.path.clone())
+            args.push(ref.clone())
+        }
+        .RemoveTree => args = ["worktree", "remove", "--", ref.clone()]
+        .LockTree => args = ["worktree", "lock", "--", ref.clone()]
+        .UnlockTree => args = ["worktree", "unlock", "--", ref.clone()]
+        .Fetch => args = ["fetch", "--all"]
+        .Pull => args = ["pull", "--ff-only", "--no-rebase"]
+        .Push => {
+            if ref.is_empty() || ref.starts_with("-") || a.branch.is_empty() {
+                fail Problem { message: "Choose a remote and a local branch to push." }
+            }
+            let dest = if name.is_empty() { a.branch.clone() } else { name.clone() }
+            args = ["push", "--set-upstream", "--", ref.clone(), "refs/heads/${a.branch}:refs/heads/$dest"]
+        }
+        .ContinueOp | .AbortOp => args = [operation_cmd(ref)?, if a.verb == Verb.ContinueOp { "--continue" } else { "--abort" }]
+    }
+    args
+}
+
+fn perform(g: Git, root: str, a: Action) -> str needs { std.sys.Process } fails { Problem } {
+    let args = action_args(a)?
+    if resolve_root(g, root)? != root {
+        fail Problem { message: "The repository at this path changed. Reopen the working tree before editing." }
+    }
+    if is_branch_input(a.verb) || a.verb == Verb.Tag || (a.verb == Verb.Push && !a.value.is_empty()) {
+        ref_check(g, root, a.value.trim(), a.verb == Verb.Tag)?
+    }
+    if a.verb != Verb.Fetch {
+        let current = status(g, root)?
+        if current.branch != a.branch || current.oid != a.oid {
+            fail Problem { message: "HEAD changed outside Switchyard. The view has been refreshed. Review the branch and try again." }
+        }
+        if a.verb == Verb.Pull && !a.target.is_empty() && a.target != current.upstream {
+            fail Problem { message: "The upstream changed. Review the refreshed branch before pulling." }
+        }
+        if (a.verb == Verb.Commit || a.verb == Verb.UnstageAll) && a.index_state != current.index_state {
+            fail Problem { message: "Staged content changed outside Switchyard. Review the refreshed index and try again." }
+        }
+        if (a.verb == Verb.Stage || a.verb == Verb.Unstage) && !current.changes.contains(a.file) {
+            fail Problem { message: "That file’s status changed. Review the refreshed changes." }
+        }
+        if !a.expected.is_empty() {
+            let full = match a.verb {
+                .Switch | .Delete | .Rename | .LinkTree => "refs/heads/${a.target}"
+                _ => a.target.clone()
+            }
+            let tip = execute(g, root, ["rev-parse", "--verify", "--end-of-options", "$full^{commit}"])?
+            if tip.trim() != a.expected { fail Problem { message: "The selected reference moved. Review the new tip and try again." } }
+        }
+    }
+    if a.hunk != 0 { return apply_hunk(g, root, a)? }
+    if a.verb == Verb.RemoveTree {
+        let trees = parse_trees(execute(g, root, ["worktree", "list", "--porcelain", "-z"])?)
+        let found = false
+        for i in 0..trees.len() {
+            if i > 0 && trees[i].path == a.target && a.target != root && !trees[i].locked && !trees[i].missing {
+                found = true
+            }
+        }
+        if !found { fail Problem { message: "Only an unlocked linked worktree outside this tab can be removed." } }
+        let dirt = execute(g, a.target, ["status", "--porcelain", "-z", "--ignored", "--untracked-files=normal"])?
+        if !dirt.is_empty() { fail Problem { message: "This worktree has local or ignored files. Move or preserve them before removal." } }
+    }
+    let out = execute(g, root, args, .Display, 120)?
+    clipped(out.trim(), 500)
+}

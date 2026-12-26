@@ -1,0 +1,28 @@
+#!/bin/sh
+# Keep the pinned compiler local to this checkout. Nothing edits the shell profile.
+set -eu
+root=$(CDPATH='' cd "$(dirname "$0")/.." && pwd)
+tools="$root/.build/toolchain"
+version=0.0.23
+if [ ! -x "$tools/blood" ]; then
+    if [ "$(uname -sm)" != 'Darwin arm64' ]; then
+        echo 'This bootstrap downloads the Apple Silicon release only.' >&2
+        exit 1
+    fi
+    mkdir -p "$root/.build"
+    stage=$(mktemp -d "$root/.build/blood-download.XXXXXXXX")
+    archive="blood-$version-macos-arm64.tar.gz"
+    expected=f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355
+    (
+        cd "$stage"
+        curl --fail --location --silent --show-error --retry 3 \
+            "https://github.com/anomalyco/blood/releases/download/v$version/$archive" -o "$archive"
+        printf '%s  %s\n' "$expected" "$archive" | shasum -a 256 -c -
+        mkdir toolchain
+        tar -xzf "$archive" -C toolchain
+        test -x toolchain/blood && test -s toolchain/std-store/sysroot.k2
+    )
+    mv "$stage/toolchain" "$tools"
+fi
+cd "$root/app"
+exec "$tools/blood" "$@"

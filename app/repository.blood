@@ -1,0 +1,251 @@
+namespace switchyard
+
+@derive(Copy, Eq)
+enum RefKind { Local, Remote, Tag }
+
+struct Ref {
+    name: str
+    full: str
+    oid: str
+    kind: RefKind
+    upstream: str = ""
+    track: str = ""
+}
+
+struct Tree {
+    path: str = ""
+    branch: str = ""
+    oid: str = ""
+    locked: bool = false
+    missing: bool = false
+    bare: bool = false
+}
+
+struct Stash { oid: str, name: str, subject: str }
+
+@derive(Copy, Eq)
+enum Side { Index, Work, History }
+
+@derive(Eq)
+struct Change {
+    path: str = ""
+    source: str = ""
+    status: str = ""
+    side: Side = .Work
+}
+
+struct Snapshot {
+    root: str = ""
+    branch: str = ""
+    oid: str = ""
+    upstream: str = ""
+    ahead: u64 = 0
+    behind: u64 = 0
+    // Only the staged mode, object, name and rename source are compared. Merely
+    // editing an unstaged file must not invalidate a ready commit.
+    index_state: str = ""
+    changes: Vec<Change> = []
+    changed_files: u64 = 0
+    staged: u64 = 0
+    refs: Vec<Ref> = []
+    trees: Vec<Tree> = []
+    remotes: Vec<str> = []
+    stashes: Vec<Stash> = []
+    log: Vec<Commit> = []
+    more: bool = false
+    lanes: u64 = 1
+    operation: str = ""
+    history_ref: str = ""
+}
+
+fn Snapshot.head(r: Snapshot) -> str {
+    if r.branch.is_empty() { return "Detached · ${short_id(r.oid)}" }
+    r.branch.clone()
+}
+
+fn Snapshot.count(r: Snapshot, side: Side) -> u64 {
+    match side { .Index => r.staged, .Work => r.changes.len() - r.staged, .History => 0 }
+}
+
+fn Snapshot.unique_count(r: Snapshot) -> u64 {
+    r.changed_files
+}
+
+fn Snapshot.can_link(r: Snapshot, ref: Ref) -> bool {
+    ref.kind == RefKind.Local && ref.name != r.branch && r.tree_for(ref.name).is_empty()
+}
+
+fn Snapshot.has_free_branch(r: Snapshot) -> bool {
+    for ref in r.refs { if r.can_link(ref) { return true } }
+    false
+}
+
+fn Snapshot.tree_for(r: Snapshot, name: str) -> str {
+    for tree in r.trees {
+        if !name.is_empty() && tree.branch == name && !tree.missing { return tree.path.clone() }
+    }
+    ""
+}
+
+fn status_path(record: str, fields: u64) -> str fails { Problem } {
+    let start: u64 = 0
+    for _ in 0..fields {
+        let stop = record.find_from(" ", start) ?? record.len()
+        if stop == record.len() { fail Problem { message: "Incomplete Git status record." } }
+        start = stop + 1
+    }
+    if start == record.len() { fail Problem { message: "Git returned an empty path." } }
+    record[start..record.len()].clone()
+}
+
+/// Porcelain v2 -z protects whitespace, tabs and newlines in filenames. Index and worktree
+/// columns are independent. A partially staged file intentionally occurs in both lists.
+fn parse_status(raw: str) -> Snapshot fails { Problem } {
+    let repo = Snapshot {}
+    let rows = raw.split("\0")
+    let i: u64 = 0
+    while i < rows.len() {
+        let line = rows[i]
+        i += 1
+        if line.starts_with("# branch.head ") {
+            let name = status_path(line, 2)?
+            if name != "(detached)" { repo.branch = move name }
+        } else if line.starts_with("# branch.oid ") {
+            let oid = status_path(line, 2)?
+            if oid != "(initial)" { repo.oid = move oid }
+        } else if line.starts_with("# branch.upstream ") {
+            repo.upstream = status_path(line, 2)?
+        } else if line.starts_with("# branch.ab ") {
+            let pair = line.split(" ")
+            if pair.len() == 4 {
+                repo.ahead = std.num.parse_u64(pair[2].strip_prefix("+") ?? "") ?? 0
+                repo.behind = std.num.parse_u64(pair[3].strip_prefix("-") ?? "") ?? 0
+            }
+        } else if line.starts_with("? ") {
+            repo.changes.push(Change { path: status_path(line, 1)?, status: "?" })
+        } else if line.starts_with("u ") {
+            repo.changes.push(Change { path: status_path(line, 10)?, status: "U" })
+        } else if line.starts_with("1 ") || line.starts_with("2 ") {
+            let rename = line.starts_with("2 ")
+            let path = status_path(line, if rename { 9 } else { 8 })?
+            let source = ""
+            if rename {
+                if i >= rows.len() || rows[i].is_empty() {
+                    fail Problem { message: "Missing source of a renamed file." }
+                }
+                source = rows[i].clone()
+                i += 1
+            }
+            if line.len() < 5 || !line.is_char_boundary(3) || !line.is_char_boundary(4) {
+                fail Problem { message: "Invalid index status." }
+            }
+            let x = line[2..3]
+            let y = line[3..4]
+            if x != "." {
+                let old = if x == "R" || x == "C" { source.clone() } else { "" }
+                let parts = line.split(" ")
+                if parts.len() >= 8 {
+                    repo.index_state.push("$x\0${parts[4]}\0${parts[7]}\0$path\0$old\0")
+                }
+                repo.changes.push(Change { path: path.clone(), source: old, status: x.clone(), side: .Index })
+            }
+            if y != "." {
+                let old = if y == "R" || y == "C" { source.clone() } else { "" }
+                repo.changes.push(Change { path: path.clone(), source: old, status: y.clone() })
+            }
+        }
+    }
+    let seen: Set<str> = Set.new()
+    for file in repo.changes {
+        let _ = seen.insert(file.path.clone())
+        if file.side == Side.Index { repo.staged += 1 }
+    }
+    repo.changed_files = seen.len()
+    repo
+}
+
+fn parse_trees(raw: str) -> Vec<Tree> {
+    let result: Vec<Tree> = []
+    let tree = Tree {}
+    for line in raw.split("\0") {
+        if line.is_empty() || line.starts_with("worktree ") {
+            if !tree.path.is_empty() { result.push(move tree); tree = Tree {} }
+            if line.starts_with("worktree ") { tree.path = line.strip_prefix("worktree ") ?? "" }
+        } else if line.starts_with("branch ") {
+            tree.branch = line.strip_prefix("branch refs/heads/") ?? ""
+        } else if line.starts_with("HEAD ") {
+            tree.oid = line.strip_prefix("HEAD ") ?? ""
+        } else if line == "bare" { tree.bare = true }
+        else if line.starts_with("locked") { tree.locked = true }
+        else if line.starts_with("prunable") { tree.missing = true }
+    }
+    if !tree.path.is_empty() { result.push(move tree) }
+    result
+}
+
+fn parse_refs(raw: str) -> Vec<Ref> {
+    let refs: Vec<Ref> = []
+    for line in raw.lines() {
+        let cols = line.split("\t")
+        if cols.len() < 6 || !cols[5].is_empty() { continue }
+        let full = cols[0]
+        let kind = if full.starts_with("refs/heads/") { RefKind.Local }
+            else if full.starts_with("refs/remotes/") { RefKind.Remote }
+            else { RefKind.Tag }
+        let prefix = match kind { .Local => "refs/heads/", .Remote => "refs/remotes/", .Tag => "refs/tags/" }
+        let name = full.strip_prefix(prefix) ?? ""
+        if name.is_empty() { continue }
+        let oid = if cols[2].is_empty() { cols[1].clone() } else { cols[2].clone() }
+        refs.push(Ref { name, full: full.clone(), oid, kind, upstream: cols[3].clone(), track: cols[4].clone() })
+    }
+    refs
+}
+
+fn parse_stashes(raw: str) -> Vec<Stash> {
+    let items: Vec<Stash> = []
+    let fields = raw.split("\0")
+    let i: u64 = 0
+    while i + 2 < fields.len() {
+        items.push(Stash { oid: fields[i].clone(), name: fields[i + 1].clone(), subject: fields[i + 2].clone() })
+        i += 3
+    }
+    items
+}
+
+fn status(g: Git, root: str) -> Snapshot needs { std.sys.Process } fails { Problem } {
+    let data = execute(g, root, ["--no-optional-locks", "status", "--porcelain=v2", "--branch",
+        "-z", "--renames", "--untracked-files=all"] )?
+    let repo = parse_status(data)?
+    repo.root = root.clone()
+    repo
+}
+
+fn read_repo(g: Git, root: str, scope_ref: str, limit: u64) -> Snapshot
+        needs { std.sys.Process, std.sys.Fs } fails { Problem } {
+    let path = resolve_root(g, root)?
+    let r = status(g, path)?
+    let refs = execute(g, path, ["for-each-ref", "--sort=-committerdate",
+        "--format=%(refname)%09%(objectname)%09%(*objectname)%09%(upstream:short)%09%(upstream:trackshort)%09%(symref)",
+        "refs/heads", "refs/remotes", "refs/tags"])?
+    r.refs = parse_refs(refs)
+    r.trees = parse_trees(execute(g, path, ["worktree", "list", "--porcelain", "-z"])?)
+    let remote_names = execute(g, path, ["remote"])?
+    for name in remote_names.lines() { if !name.is_empty() { r.remotes.push(name.clone()) } }
+    r.stashes = parse_stashes(execute(g, path, ["stash", "list", "-z", "--format=%H%x00%gd%x00%s"], .Display)?)
+    let gitdir = execute(g, path, ["rev-parse", "--absolute-git-dir"])?
+    let dir = gitdir.strip_suffix("\n") ?? gitdir.clone()
+    for marker in ["rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"] {
+        if std.sys.Fs.exists(std.path.join(dir, marker)) ?? false {
+            r.operation = if marker.starts_with("rebase") { "Rebase" } else if marker == "MERGE_HEAD" { "Merge" }
+                else if marker == "REVERT_HEAD" { "Revert" } else { "Cherry-pick" }
+            break
+        }
+    }
+    // A branch or tag may disappear in another tab or a command-line client.
+    for ref in r.refs {
+        if ref.full == scope_ref { r.history_ref = scope_ref.clone(); break }
+    }
+    let selected = r.history_ref.clone()
+    load_history(g, mut r, selected, limit)?
+    r
+}

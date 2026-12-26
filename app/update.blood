@@ -1,0 +1,246 @@
+namespace switchyard
+
+fn mutate(mut s: State, move a: Action) {
+    let p = s.projects[s.active]
+    let preserve = match a.verb {
+        .Stage | .Unstage | .StageAll | .UnstageAll | .Commit | .Fetch | .Stash | .ApplyStash => true
+        _ => false
+    }
+    let filter = if preserve { p.filter.clone() } else { "" }
+    let job = Job {
+        kind: .Change, root: p.repo.root.clone(), filter, limit: p.limit,
+        file: p.patch.file.clone(), want_preview: p.page == Page.Changes, action: .Some(move a)
+    }
+    s.panel = .None
+    if !preserve {
+        s.projects[s.active].detail = Detail {}
+        s.projects[s.active].compare = ""
+    }
+    queue(mut s, move job)
+}
+
+fn open_action(mut s: State, v: Verb, target: str) {
+    let r = s.projects[s.active].repo
+    let a = action(r, v, target)
+    let name = ""
+    let path = ""
+    if v == Verb.Rename { name = target.clone() }
+    if v == Verb.Track {
+        let full = target.strip_prefix("refs/remotes/") ?? target.clone()
+        let pair = full.split_once("/") ?? std.text.Pair { before: "", after: full.clone() }
+        name = pair.after.clone()
+    }
+    if v == Verb.Push {
+        if r.remotes.is_empty() { report(mut s, "This repository has no configured remotes."); return }
+        a.target = if r.remotes.contains("origin") { "origin" } else { r.remotes[0].clone() }
+        name = r.branch.clone()
+        for remote in r.remotes {
+            if r.upstream.starts_with("$remote/") {
+                a.target = remote.clone()
+                name = r.upstream.strip_prefix("$remote/") ?? r.branch.clone()
+                break
+            }
+        }
+    }
+    if v == Verb.NewTree || v == Verb.LinkTree {
+        let parent = std.path.parent(r.root) ?? r.root.clone()
+        let suffix = if v == Verb.LinkTree { target.replace("/", "-") } else { "worktree" }
+        path = std.path.join(parent, "${filename(r.root)}-$suffix")
+    }
+    for ref in r.refs {
+        if target == ref.full || (ref.kind == RefKind.Local && ref.name == target
+            && (v == Verb.Switch || v == Verb.Delete || v == Verb.Rename || v == Verb.LinkTree)) {
+            a.expected = ref.oid.clone()
+            break
+        }
+    }
+    s.custom_tree_path = false
+    s.name = move name
+    s.path = move path
+    s.draft = move a
+    s.panel = .Form
+}
+
+fn submit(mut s: State) {
+    if s.panel != Panel.Form || s.projects.is_empty() { return }
+    let a = s.draft.clone()
+    a.value = s.name.clone()
+    a.path = s.path.clone()
+    if (is_branch_input(a.verb) || a.verb == Verb.Tag || a.verb == Verb.Push) && a.value.trim().is_empty() { return }
+    mutate(mut s, move a)
+}
+
+fn Project.commit_message(p: Project) -> str {
+    let message = p.summary.trim()
+    if !p.description.trim().is_empty() { message.push("\n\n${p.description.trim()}") }
+    message
+}
+
+fn run_now(mut s: State, v: Verb) {
+    let p = s.projects[s.active]
+    let a = action(p.repo, v)
+    if v == Verb.Commit {
+        if p.summary.trim().is_empty() || p.repo.count(.Index) == 0 { return }
+        a.value = p.commit_message()
+    }
+    mutate(mut s, move a)
+}
+
+fn dismiss(mut s: State) {
+    if s.panel != Panel.None {
+        s.panel = .None
+    } else if !s.projects.is_empty() {
+        let i = s.active
+        if s.projects[i].page == Page.History && s.projects[i].finding {
+            s.projects[i].finding = false
+            s.projects[i].search = ""
+        }
+        else if !s.projects[i].compare.is_empty() { s.projects[i].compare = ""; s.projects[i].detail = Detail {} }
+        else { s.projects[i].detail = Detail {} }
+    }
+}
+
+fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    // Text can continue to arrive during a refresh, but never route an old row's
+    // action to a second tab while the worker is still using its snapshot.
+    match move msg {
+        .Input(f, value) => edit(mut s, f, move value)
+        .Tick => {}
+        .Dismiss => s.note = ""
+        .Escape => { dismiss(mut s); cmds.focus(ui.NO_KEY) }
+        .Copy(value) => {
+            s.copy = move value
+            if s.panel == Panel.Tree || s.panel == Panel.Commit || s.panel == Panel.Branch { s.panel = .None }
+        }
+        .Reveal(value) => { s.reveal = move value; s.panel = .None }
+        .CopyPatch => { if !s.projects.is_empty() { s.copy = s.projects[s.active].patch.raw.clone() } }
+        other => {
+            // A low-priority refresh must never eat a click or replace the refs in
+            // an open menu. Discard its response even if the worker has started it.
+            if s.refreshing && !(other is .AutoRefresh) {
+                s.ticket += 1
+                s.refreshing = false
+                s.running = ""
+                s.pending = .None
+            }
+            if s.busy() { return }
+            match move other {
+                .Choose => s.picker = true
+                .ChooseParent => s.pick_tree = true
+                .Open(root) => open_project(mut s, root)
+                .OpenLocation => {
+                    let path = s.location.clone()
+                    open_project(mut s, path)
+                }
+                .Show(panel) => {
+                    s.panel = panel
+                    s.find_ref = ""
+                    s.location = ""
+                    let content = ui.key("root").child("modal").child("sheet").child("content")
+                    if panel == Panel.Branches || panel == Panel.TreeBranches { cmds.focus(content.child("filter")) }
+                    if panel == Panel.Projects { cmds.focus(content.child("path").child("input")) }
+                }
+                .Activate(i) => activate(mut s, i)
+                .Close(i) => close_project(mut s, i)
+                .CloseCurrent => { if s.panel == Panel.None { close_project(mut s, s.active) } else { dismiss(mut s) } }
+                .Refresh => { s.note = ""; s.panel = .None; refresh(mut s) }
+                .AutoRefresh => { if s.panel == Panel.None { refresh(mut s, true) } }
+                rest => {
+                    if !s.projects.is_empty() { update_project(mut s, move rest, mut cmds) }
+                }
+            }
+        }
+    }
+}
+
+fn update_project(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
+    let i = s.active
+    match move m {
+        .NextTab(forward) => {
+            let n = s.projects.len()
+            activate(mut s, if forward { (i + 1) % n } else { (i + n - 1) % n })
+        }
+        .Go(page) => {
+            s.panel = .None
+            s.projects[i].page = page
+            if page == Page.Changes { refresh(mut s) }
+        }
+        .FocusSearch => {
+            s.projects[i].page = .History
+            s.projects[i].finding = true
+            let id = ui.key("root").child("workspace").child("nav").child("tools").child("find").child("query")
+            cmds.focus(id)
+        }
+        .ClearSearch => {
+            s.projects[i].search = ""
+            s.projects[i].finding = false
+            cmds.focus(ui.NO_KEY)
+        }
+        .TreeMenu(index) => {
+            if index < s.projects[i].repo.trees.len() { s.selected_tree = index; s.panel = .Tree }
+        }
+        .Branch(index) => {
+            if index < s.projects[i].repo.refs.len() { s.selected_ref = index; s.panel = .Branch }
+        }
+        .Filter(filter) => {
+            s.panel = .None
+            s.projects[i].search = ""
+            s.projects[i].finding = false
+            s.projects[i].page = .History
+            s.projects[i].detail = Detail {}
+            s.projects[i].compare = ""
+            queue(mut s, Job { kind: .Refresh, root: s.projects[i].repo.root.clone(), filter })
+        }
+        .More => {
+            let p = s.projects[i]
+            queue(mut s, Job { kind: .Refresh, root: p.repo.root.clone(), filter: p.filter.clone(), limit: p.limit + 180 })
+        }
+        .Select(oid) => select_commit(mut s, oid)
+        .Step(delta) => step_commit(mut s, delta)
+        .CommitMenu(oid) => { s.selected_oid = move oid; s.panel = .Commit }
+        .Compare(oid) => {
+            s.panel = .None
+            s.projects[i].compare = move oid
+            s.projects[i].detail = Detail {}
+        }
+        .ClearDetail => {
+            s.projects[i].detail = Detail {}
+            s.projects[i].compare = ""
+        }
+        .File(file) => queue(mut s, Job { kind: .Patch, root: s.projects[i].repo.root.clone(), file })
+        .HistoryFile(file) => {
+            let p = s.projects[i]
+            queue(mut s, Job { kind: .HistoryPatch, root: p.repo.root.clone(), file,
+                oid: p.detail.oid.clone(), base: p.detail.base.clone() })
+        }
+        .PageDiff(next) => {
+            if next && (s.projects[i].diff_page + 1) * PAGE_LINES < s.projects[i].patch.lines.len() {
+                s.projects[i].diff_page += 1
+            } else if !next && s.projects[i].diff_page > 0 { s.projects[i].diff_page -= 1 }
+        }
+        .Wrap => s.projects[i].show_all_lines = !s.projects[i].show_all_lines
+        .Hunk(number) => {
+            let p = s.projects[i]
+            let a = hunk_action(p.repo, p.patch, number)
+            if number > 0 && !a.value.is_empty() { mutate(mut s, move a) }
+        }
+        .Stage(file) => {
+            let v = if file.side == Side.Index { Verb.Unstage } else { Verb.Stage }
+            let a = action(s.projects[i].repo, v)
+            a.file = move file
+            mutate(mut s, move a)
+        }
+        .Run(v) => run_now(mut s, v)
+        .Start(v, target) => {
+            open_action(mut s, v, target)
+            if s.panel == Panel.Form && (is_branch_input(v) || v == Verb.Tag || v == Verb.Stash) {
+                cmds.focus(ui.key("root").child("modal").child("sheet").child("form").child("name").child("input"))
+            }
+        }
+        .Remote(name) => s.draft.target = move name
+        .Submit => submit(mut s)
+        _ => {}
+    }
+}
+
+const PAGE_LINES: u64 = 280

@@ -1,0 +1,122 @@
+namespace switchyard
+
+fn apply(g: Git, p: str, v: Verb, target: str = "", text: str = "", path: str = "")
+        needs { std.sys.Process } fails { Problem } {
+    let a = action(status(g, p)?, v, target)
+    a.value = text.clone()
+    a.path = path.clone()
+    let _ = perform(g, p, a)?
+}
+
+fn index_action(g: Git, p: str, v: Verb, file: Change) needs { std.sys.Process } fails { Problem } {
+    let a = action(status(g, p)?, v)
+    a.file = file.clone()
+    let _ = perform(g, p, a)?
+}
+
+test "staging previews use the correct side, including before the first commit" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("yard-changes")?
+        defer tmp.close_quiet()
+        let p = tmp.path()
+        let g = git_host()
+        test_repo(g, p)?
+        let name = "-[literal] * .txt"
+        let file = tmp.join(name)?
+        std.sys.write_text(file, "before\n")?
+        let untracked = status(g, p)?.changes[0].clone()
+        let first = preview(g, p, untracked)?
+        assert first.added == 1 && first.removed == 0
+        index_action(g, p, .Stage, untracked)?
+        let staged = status(g, p)?.changes[0].clone()
+        assert staged.side == Side.Index && preview(g, p, staged)?.added == 1
+        index_action(g, p, .Unstage, staged)?
+        assert status(g, p)?.changes[0].status == "?"
+        apply(g, p, .StageAll)?
+        apply(g, p, .Commit, "", "Initial\n\nFull body")?
+        let root = status(g, p)?.oid
+        let detail = inspect(g, p, root)?
+        assert detail.body.contains("Full body") && detail.files.len() == 1
+        assert preview(g, p, detail.files[0], detail.oid, detail.base)?.added == 1
+        std.sys.write_text(file, "index\n")?
+        apply(g, p, .StageAll)?
+        std.sys.write_text(file, "work\n")?
+        let both = status(g, p)?
+        let index = preview(g, p, both.changes[0])?
+        let work = preview(g, p, both.changes[1])?
+        assert index.raw.contains("+index") && index.raw.contains("-before")
+        assert work.raw.contains("+work") && work.raw.contains("-index")
+        assert work.added == 1 && work.removed == 1
+        apply(g, p, .UnstageAll)?
+        assert status(g, p)?.count(.Index) == 0
+        assert std.sys.Fs.read_text(file)? == "work\n"
+        apply(g, p, .Stash, "", "Save these changes")?
+        let saved = read_repo(g, p, "", 30)?
+        assert saved.stashes.len() == 1 && saved.changes.is_empty()
+        apply(g, p, .ApplyStash, saved.stashes[0].oid)?
+        assert std.sys.Fs.read_text(file)? == "work\n"
+    }
+}
+
+test "branch and worktree actions preserve dirty files and reject stale confirmations" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("yard-actions")?
+        defer tmp.close_quiet()
+        let g = git_host()
+        let p = tmp.join("primary")?
+        let wt = tmp.join("scratch copy")?
+        std.sys.Fs.make_dir_all(p)?
+        test_repo(g, p)?
+        let _ = execute(g, p, ["commit", "--allow-empty", "-m", "Root"])?
+        let orig = status(g, p)?
+        let stale = action(orig, .Switch, "main")
+        apply(g, p, .Create, orig.oid, "topic")?
+        assert status(g, p)?.branch == "topic"
+        assert (try perform(g, p, stale)).is_err()
+        apply(g, p, .Rename, "topic", "docs")?
+        let _ = execute(g, p, ["commit", "--allow-empty", "-m", "Docs"])?
+        apply(g, p, .Switch, "main")?
+        assert (try apply(g, p, .Delete, "docs")).is_err()
+        apply(g, p, .Merge, "refs/heads/docs")?
+        apply(g, p, .Tag, orig.oid, "v1")?
+        apply(g, p, .LinkTree, "docs", "", wt)?
+        assert status(g, wt)?.branch == "docs"
+        apply(g, p, .LockTree, wt)?
+        assert (try apply(g, p, .RemoveTree, wt)).is_err()
+        apply(g, p, .UnlockTree, wt)?
+        apply(g, p, .RemoveTree, wt)?
+        apply(g, p, .Delete, "docs")?
+        apply(g, p, .NewTree, "HEAD", "experiment", wt)?
+        std.sys.write_text(std.path.join(wt, "local"), "preserve")?
+        assert (try apply(g, p, .RemoveTree, wt)).is_err()
+        assert std.sys.Fs.read_text(std.path.join(wt, "local"))? == "preserve"
+        assert (try apply(g, p, .RemoveTree, p)).is_err()
+        apply(g, p, .Detach, orig.oid)?
+        assert status(g, p)?.branch.is_empty()
+        assert (try apply(g, p, .Create, "HEAD", "--bad")).is_err()
+        assert (try apply(g, p, .Create, "HEAD", "has spaces")).is_err()
+    }
+}
+
+test "remote operations stay on a temporary local bare remote" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("yard-remote")?
+        defer tmp.close_quiet()
+        let g = git_host()
+        let p = tmp.join("working")?
+        let remote = tmp.join("local.git")?
+        std.sys.Fs.make_dir_all(p)?
+        test_repo(g, p)?
+        let _ = execute(g, p, ["init", "--bare", "-b", "main", remote.clone()])?
+        let _ = execute(g, p, ["remote", "add", "origin", remote.clone()])?
+        let _ = execute(g, p, ["commit", "--allow-empty", "-m", "Root"])?
+        apply(g, p, .Push, "origin")?
+        apply(g, p, .Fetch)?
+        apply(g, p, .Pull)?
+        let r = read_repo(g, p, "", 10)?
+        assert r.remotes.len() == 1 && r.upstream == "origin/main"
+        assert r.ahead == 0 && r.behind == 0
+        apply(g, p, .Track, "refs/remotes/origin/main", "mirror")?
+        assert status(g, p)?.upstream == "origin/main"
+    }
+}

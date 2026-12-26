@@ -1,0 +1,165 @@
+namespace switchyard
+
+fn test_draw(s: State, mut v: ui.View<Msg>) { draw(ui.app.MAIN, s, mut v) }
+fn test_on(mut s: State, move m: Msg, move effects: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    update(mut s, move m, mut effects)
+    move effects
+}
+
+fn present(mut w: ui.Scene<Msg>, s: State) {
+    let sh = ui.FakeShell {}
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, test_draw)
+}
+
+fn send_input(mut w: ui.Scene<Msg>, mut s: State, event: ui.Input) {
+    w.input_with(mut s, event, test_draw, test_on)
+}
+
+fn click(mut w: ui.Scene<Msg>, mut s: State, id: ui.Id) {
+    let rect = w.rect_of(id) ?? ui.Rect.zero()
+    assert rect.w > 0.0 && rect.h > 0.0
+    let x = rect.x + 0.5 * rect.w
+    let y = rect.y + 0.5 * rect.h
+    send_input(mut w, mut s, .Move { x, y })
+    send_input(mut w, mut s, .Down { x, y })
+    send_input(mut w, mut s, .Up { x, y })
+    present(mut w, s)
+}
+
+fn settle(g: Git, mut s: State) needs { std.sys.Fs, std.sys.Process } {
+    let pending = std.mem.replace(mut s.pending, .None)
+    let .Some(job) = move pending else { assert false; return }
+    finish(mut s, do_job(g, move job))
+    assert !s.busy() && s.panel != Panel.Error
+}
+
+fn nav_bar() -> ui.Id { ui.key("root").child("workspace").child("nav") }
+fn area() -> ui.Id { ui.key("root").child("workspace").child("body") }
+fn sheet() -> ui.Id { ui.key("root").child("modal").child("sheet") }
+
+test "native pointer hits and modal shielding use the actual welcome and project controls" {
+    let s = State {}
+    let w = ui.Scene.open<Msg>(4096, 940.0, 590.0)
+    w.prefer(.Instant)
+    present(mut w, s)
+    let actions = ui.key("root").child("workspace").child("welcome").child("actions")
+    click(mut w, mut s, actions.child("path"))
+    assert s.panel == Panel.Projects
+    let field = sheet().child("content").child("path").child("input")
+    click(mut w, mut s, field)
+    send_input(mut w, mut s, .Commit { text: "/tmp/repo with spaces" })
+    assert s.location == "/tmp/repo with spaces"
+    send_input(mut w, mut s, .Key { key: .Escape })
+    present(mut w, s)
+    assert s.panel == Panel.None
+    click(mut w, mut s, actions.child("open"))
+    assert s.picker
+}
+
+test "click status, stage, edit the summary, commit, inspect and compare with Git" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("yard-ui")?
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        let g = git_host()
+        test_repo(g, root)?
+        std.sys.write_text(tmp.join("demo.txt")?, "sample\n")?
+        let s = State {}
+        open_project(mut s, root)
+        settle(g, mut s)
+        let w = ui.Scene.open<Msg>(4096, 1150.0, 700.0)
+        w.prefer(.Instant)
+        present(mut w, s)
+        let nav = nav_bar()
+        click(mut w, mut s, nav.child("changes"))
+        settle(g, mut s)
+        present(mut w, s)
+        assert s.projects[0].page == Page.Changes && s.projects[0].patch.added == 1
+        let changes = area().child("main").child("changes")
+        click(mut w, mut s, changes.child("patch").child("file").child("action"))
+        settle(g, mut s)
+        present(mut w, s)
+        assert status(g, root)?.count(.Index) == 1 && s.projects[0].patch.file.side == Side.Index
+        let box = changes.child("files").child("commit-$root")
+        assert w.rect_of(box.child("description")).is_none()
+        click(mut w, mut s, box.child("summary"))
+        send_input(mut w, mut s, .Commit { text: "Test a real commit" })
+        present(mut w, s)
+        assert s.projects[0].summary == "Test a real commit"
+        assert w.rect_of(box.child("description")).is_some()
+        click(mut w, mut s, box.child("commit"))
+        settle(g, mut s)
+        present(mut w, s)
+        assert s.projects[0].summary.is_empty() && status(g, root)?.changes.is_empty()
+        assert execute(g, root, ["log", "-1", "--format=%s"])?.trim() == "Test a real commit"
+        click(mut w, mut s, nav.child("history"))
+        let panel = area().child("main").child("history")
+        let list = panel.child("split").child("commits").child("graph-$root--")
+        click(mut w, mut s, list.child("commit").index(0))
+        settle(g, mut s)
+        present(mut w, s)
+        assert s.projects[0].detail.files.len() == 1
+        let info = panel.child("split").child("info")
+        let oid = s.projects[0].detail.oid.clone()
+        click(mut w, mut s, info.child("details-$oid").child("files").index(0))
+        settle(g, mut s)
+        assert s.panel == Panel.Patch && s.projects[0].patch.file.path == "demo.txt"
+        present(mut w, s)
+        click(mut w, mut s, sheet().child("header").child("close"))
+        click(mut w, mut s, nav.child("tools").child("new"))
+        assert s.panel == Panel.Form
+        click(mut w, mut s, nav.child("trees"))
+        assert s.panel == Panel.Form && s.projects[0].page == Page.History && !s.busy()
+        click(mut w, mut s, sheet().child("form").child("name").child("input"))
+        send_input(mut w, mut s, .Commit { text: "feature/detail" })
+        present(mut w, s)
+        click(mut w, mut s, sheet().child("form").child("actions").child("submit"))
+        settle(g, mut s)
+        assert status(g, root)?.branch == "feature/detail"
+    }
+}
+
+test "project tabs keep independent drafts, switch by shortcut, persist and reopen" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("yard-tabs")?
+        defer tmp.close_quiet()
+        let one = tmp.join("app")?
+        let two = tmp.join("docs")?
+        let file = tmp.join("session.json")?
+        let g = git_host()
+        for name in [one.clone(), two.clone()] {
+            std.sys.Fs.make_dir_all(name)?
+            test_repo(g, name)?
+        }
+        let s = boot(g, Launch { paths: [one.clone(), two.clone()] }, Session {})
+        assert s.active == 1 && s.projects.len() == 2
+        let w = ui.Scene.open<Msg>(4096, 940.0, 590.0)
+        w.prefer(.Instant)
+        s.projects[1].summary = "Only here"
+        present(mut w, s)
+        let tabs = ui.key("root").child("workspace").child("tabs")
+        click(mut w, mut s, tabs.index(0).child("select"))
+        settle(g, mut s)
+        assert s.active == 0 && s.projects[0].summary.is_empty()
+        present(mut w, s)
+        send_input(mut w, mut s, .Key { key: .Char { ch: ']' }, mods: .{ cmd: true, shift: true } })
+        settle(g, mut s)
+        assert s.active == 1 && s.projects[1].summary == "Only here"
+        save_session(file, s.session())?
+        let other = boot(g, Launch {}, load_session(file))
+        settle(g, mut other)
+        assert other.active == 1 && other.projects[1].repo.root == two
+        assert other.projects[1].summary.is_empty()
+        assert !std.sys.Fs.read_text(file)?.contains("Only here")
+        present(mut w, s)
+        let hover = w.rect_of(tabs.index(0).child("select")) ?? ui.Rect.zero()
+        send_input(mut w, mut s, .Move { x: hover.x + 10.0, y: hover.y + 12.0 })
+        present(mut w, s)
+        click(mut w, mut s, tabs.index(0).child("close"))
+        settle(g, mut s)
+        assert s.active == 0 && s.projects.len() == 1 && s.projects[0].repo.root == two
+        close_project(mut s, 0)
+        assert s.projects.is_empty()
+    }
+}

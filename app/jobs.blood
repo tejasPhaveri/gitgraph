@@ -1,0 +1,93 @@
+namespace switchyard
+
+@derive(Copy, Eq)
+enum JobType { Open, Refresh, Change, Detail, Patch, HistoryPatch }
+
+/// A job is self-contained. It never borrows the window, project or a live selection.
+struct Job {
+    ticket: u64 = 0
+    kind: JobType
+    root: str
+    filter: str = ""
+    limit: u64 = 180
+    action: Option<Action> = .None
+    file: Change = Change {}
+    oid: str = ""
+    base: str = ""
+    want_preview: bool = false
+    background: bool = false
+}
+
+struct Answer {
+    job: Job
+    snapshot: Option<Snapshot> = .None
+    detail: Option<Detail> = .None
+    patch: Option<Patch> = .None
+    problem: str = ""
+    notice: str = ""
+    succeeded: bool = false
+}
+
+fn selected_change(r: Snapshot, selected: Change) -> Change {
+    for f in r.changes { if f.path == selected.path && f.side == selected.side { return f.clone() } }
+    for f in r.changes { if f.path == selected.path { return f.clone() } }
+    for f in r.changes { if f.side == Side.Work { return f.clone() } }
+    r.changes.get_cloned(0) ?? Change {}
+}
+
+fn watch_selection(g: Git, mut result: Answer) needs { std.sys.Process, std.sys.Fs } fails { Problem } {
+    let j = result.job
+    if j.kind == JobType.Detail {
+        result.detail = .Some(inspect(g, j.root, j.oid, j.base)?)
+        return
+    }
+    if j.kind == JobType.Patch || j.kind == JobType.HistoryPatch {
+        result.patch = .Some(preview(g, j.root, j.file, j.oid, j.base)?)
+        return
+    }
+    if j.action is .Some(cmd) {
+        // Even on failure a merge or pick can have changed the index. Always refresh.
+        try {
+            let _ = perform(g, j.root, cmd)?
+            result.succeeded = true
+            result.notice = success_message(cmd)
+        } catch { Problem { message } => result.problem = move message }
+    }
+    let r = read_repo(g, j.root, j.filter, j.limit)?
+    if j.kind != JobType.Open && j.root != r.root {
+        fail Problem { message: "This folder belongs to a different working tree now. Reopen the repository." }
+    }
+    if j.want_preview {
+        let file = selected_change(r, j.file)
+        if !file.path.is_empty() {
+            try {
+                result.patch = .Some(preview(g, r.root, file)?)
+            } catch { Problem { message } => {
+                result.patch = .Some(parse_patch(file, "Preview unavailable\n$message"))
+            } }
+        }
+    }
+    result.snapshot = .Some(move r)
+}
+
+fn do_job(g: Git, move job: Job) -> Answer needs { std.sys.Process, std.sys.Fs } {
+    let result = Answer { job }
+    try {
+        watch_selection(g, mut result)?
+    } catch {
+        Problem { message } => {
+            if result.problem.is_empty() { result.problem = move message }
+            else { result.problem.push("\n$message") }
+        }
+    }
+    move result
+}
+
+fn process_jobs(g: Git, requests: std.sync.Channel<Job>, replies: std.sync.Channel<Answer>)
+        needs { std.sys.Process, std.sys.Fs } {
+    loop {
+        let job = requests.recv() catch { std.sync.ChannelClosed {} => break }
+        let reply = do_job(g, move job)
+        if replies.try_send(move reply) is .Err(_) { break }
+    }
+}

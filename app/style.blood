@@ -1,0 +1,209 @@
+namespace switchyard
+
+// Surfaces and ink are specified in sRGB. The native renderer blends in linear space.
+const BG: u32 = 0x13161d
+const BAR: u32 = 0x101217
+const SIDEBAR: u32 = 0x181c24
+const RAISED: u32 = 0x20252f
+const HOVER: u32 = 0x272e3a
+const RULE: u32 = 0x2c323e
+const OUTLINE: u32 = 0x394150
+const TEXT: u32 = 0xf1f4f8
+const SOFT: u32 = 0xbec6d4
+const MUTED: u32 = 0x929daf
+const ACCENT: u32 = 0x70e3c1
+const INK: u32 = 0x102722
+const ACTIVE: u32 = 0x203e3c
+const BLUE: u32 = 0x82b7ff
+const LILAC: u32 = 0xbea1ff
+const GOLD: u32 = 0xefbc71
+const RED: u32 = 0xff8992
+const GREEN: u32 = 0x80dca0
+const TEAL: u32 = 0x61d1de
+
+fn color(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+
+fn tint(rgb: u32, alpha: f32) -> ui.Color { ui.Color.from_rgb(rgb, alpha) }
+
+fn surface(mut v: ui.View<Msg>, rgb: u32) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(color(rgb)) })
+}
+
+fn font_style(mut v: ui.View<Msg>, rgb: u32, size: f32 = 13.0, face: u8 = ui.FACE_REGULAR) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(color(rgb)), font: ui.Font.sized(size, face) })
+}
+
+fn label(mut v: ui.View<Msg>, key: str, text: str, rgb: u32 = TEXT, size: f32 = 13.0, face: u8 = ui.FACE_REGULAR) {
+    v.text(key, text, font_style(mut v, rgb, size, face))
+}
+
+fn caption(mut v: ui.View<Msg>, key: str, text: str) {
+    label(mut v, key, text, MUTED, 10.5, ui.FACE_SEMIBOLD)
+}
+
+fn mono(mut v: ui.View<Msg>, key: str, text: str, rgb: u32 = SOFT, size: f32 = 11.5) {
+    label(mut v, key, text, rgb, size, ui.FACE_MONO)
+}
+
+fn fit(mut v: ui.View<Msg>, text: str, width: f32, size: f32 = 13.0, face: u8 = ui.FACE_REGULAR) -> str {
+    if width < 12.0 { return "" }
+    let font = ui.Font.sized(size, face)
+    if v.measure_text(text, font) <= width { return text.clone() }
+    let low: u64 = 0
+    let high = text.len()
+    let available = width - v.measure_text("…", font)
+    while low < high {
+        let mid = low + (high - low + 1) / 2
+        let part = text[0..text.floor_char_boundary(mid)]
+        if v.measure_text(part, font) <= available { low = mid } else { high = mid - 1 }
+    }
+    let start = text[0..text.floor_char_boundary(low)]
+    "$start…"
+}
+
+fn bounded(mut v: ui.View<Msg>, key: str, text: str, width: f32, rgb: u32 = SOFT,
+        size: f32 = 13.0, face: u8 = ui.FACE_REGULAR) {
+    let short = fit(mut v, single_line(text), width, size, face)
+    label(mut v, key, short, rgb, size, face)
+}
+
+fn paragraph(mut v: ui.View<Msg>, key: str, text: str, rgb: u32 = SOFT, size: f32 = 13.0) {
+    v.text_box(key, text, .Fill, .Hug, font_style(mut v, rgb, size))
+}
+
+fn hline(mut v: ui.View<Msg>, key: str) {
+    v.rect(key, ui.Box { h: .Fixed(1.0), style: surface(mut v, RULE) })
+}
+
+fn vline(mut v: ui.View<Msg>, key: str) {
+    v.rect(key, ui.Box { w: .Fixed(1.0), h: .Fill, style: surface(mut v, RULE) })
+}
+
+fn space_y(mut v: ui.View<Msg>, key: str, h: f32) { v.spacer(key, .Fixed(1.0), .Fixed(h)) }
+
+fn hot(mut v: ui.View<Msg>, active: bool = false, radius: f32 = 6.0) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(if active { color(ACTIVE) } else { ui.Color.clear() }),
+        hover_bg: .Some(color(if active { 0x284944 } else { HOVER })),
+        pressed_bg: .Some(color(OUTLINE)), radius, clip_children: true
+    })
+}
+
+fn icon(mut v: ui.View<Msg>, key: str, symbol: str, fallback: str, rgb: u32, box: f32 = 18.0, size: f32 = 13.0) {
+    if std.os.target() is .Windows {
+        v.text_box(key, fallback, .Fixed(box), .Fixed(box), font_style(mut v, rgb, size, ui.FACE_MEDIUM))
+    } else {
+        v.system_symbol(key, symbol, box, size, 1, .Color { color: color(rgb) })
+    }
+}
+
+fn glyph_button(mut v: ui.View<Msg>, key: str, symbol: str, fallback: str, move msg: Msg,
+        rgb: u32 = SOFT, box: f32 = 28.0) {
+    v.row(key, ui.Box { w: .Fixed(box), h: .Fixed(box), align: .Center, justify: .Center, style: hot(mut v) }) { mut v =>
+        icon(mut v, "glyph", symbol, fallback, rgb, std.num.min(18.0, box), if box <= 23.0 { 10.5 } else { 13.0 })
+    }
+    v.on_click(move msg)
+    let name = match key {
+        "actions" | "more" | "options" => "More actions"
+        "copy" => "Copy to clipboard"
+        "wrap" => "Wrap long lines"
+        "find" => "Find a branch or tag"
+        "all" => "All projects"
+        "search" => "Search commits"
+        "clear" => "Close search"
+        "help" => "Keyboard shortcuts"
+        "open" => "Open repository"
+        "reveal" => "Show folder"
+        "choose" => "Choose a parent folder"
+        "add" => "Create branch"
+        "toggle" => if symbol.starts_with("minus") { "Unstage file" } else { "Stage file" }
+        _ => key.clone()
+    }
+    v.describe(0, name)
+}
+
+@derive(Copy, Eq)
+enum Tone { Plain, Bright, Quiet, Danger, Dim }
+
+fn button(mut v: ui.View<Msg>, key: str, title: str, move msg: Msg, tone: Tone = .Plain,
+        symbol: str = "", height: f32 = 30.0, fill: bool = false) {
+    let bg = match tone {
+        .Bright => color(ACCENT)
+        .Danger => color(0x4b2b34)
+        .Quiet => ui.Color.clear()
+        .Dim => color(0x222832)
+        .Plain => color(0x292f3b)
+    }
+    let fg = match tone { .Bright => INK, .Danger => RED, .Dim => MUTED, .Quiet => SOFT, .Plain => TEXT }
+    let hover = match tone { .Bright => 0x92efd4, .Danger => 0x61313b, .Quiet => HOVER, _ => 0x384150 }
+    let st = v.style(ui.Style {
+        radius: 6.5, bg: .Some(bg),
+        border_w: if tone == Tone.Plain { 1.0 } else { 0.0 }, border: .Some(color(OUTLINE)),
+        hover_bg: .Some(if tone == Tone.Dim { bg } else { color(hover) }),
+        pressed_bg: .Some(if tone == Tone.Bright { color(0x59c8a9) } else { color(OUTLINE) })
+    })
+    let padding = if height >= 34.0 { 14.0 } else if height < 27.0 { 7.0 } else { 10.0 }
+    v.row(key, ui.Box { w: if fill { .Fill } else { .Hug }, h: .Fixed(height),
+        gap: 6.0, align: .Center, justify: .Center, pad: ui.Insets.xy(padding, 0.0), style: st }) { mut v =>
+        if !symbol.is_empty() && !(std.os.target() is .Windows) { icon(mut v, "icon", symbol, "", fg, 15.0, 12.0) }
+        label(mut v, "title", title, fg, if height >= 34.0 { 13.5 } else if height < 27.0 { 11.5 } else { 12.5 },
+            if tone == Tone.Bright { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM })
+    }
+    if tone != Tone.Dim { v.on_click(move msg) } else { v.describe(ui.DISABLED, title) }
+}
+
+fn badge(mut v: ui.View<Msg>, key: str, value: str, ink: u32, symbol: str = "") {
+    let st = v.style(ui.Style { radius: 5.0, bg: .Some(tint(ink, 0.12)) })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(20.0), pad: ui.Insets.xy(6.0, 0.0),
+            style: st, gap: 4.0, align: .Center }) { mut v =>
+        if !symbol.is_empty() && !(std.os.target() is .Windows) { icon(mut v, "type", symbol, "", ink, 12.0, 10.0) }
+        label(mut v, "name", value, ink, 11.0, ui.FACE_SEMIBOLD)
+    }
+}
+
+fn text_input(mut v: ui.View<Msg>, key: str, hint: str, text: str, f: Field, height: f32 = 32.0) {
+    let style = v.style(ui.Style { bg: .Some(color(BAR)), border: .Some(color(OUTLINE)), border_w: 1.0,
+        hover_border: .Some(color(MUTED)), pressed_border: .Some(color(ACCENT)), radius: 6.0,
+        color: .Some(color(TEXT)), caret_ink: .Some(color(ACCENT)), pad: ui.Insets.xy(10.0, 5.0),
+        font: ui.Font.sized(13.0, ui.FACE_REGULAR), clip_children: true })
+    v.field(key, hint, text, ui.FieldSpec { h: .Fixed(height), style }) { move value => Msg.Input(f, move value) }
+}
+
+fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x, y) }
+fn pen(rgb: u32, width: f32) -> ui.canvas.StrokeStyle {
+    ui.canvas.StrokeStyle { width, ink: color(rgb), caps: ui.CAP_ROUND }
+}
+
+fn dot(mut c: ui.canvas.Ctx, x: f32, y: f32, radius: f32, rgb: u32) {
+    c.arc(pt(x, y), radius * 0.5, 0.0, 6.283185, pen(rgb, radius))
+}
+
+fn mark(mut v: ui.View<Msg>, size: f32) {
+    v.canvas("mark", ui.Size { w: size, h: size }) { mut c, _ =>
+        let z = size / 32.0
+        c.line(pt(7.0*z, 6.0*z), pt(7.0*z, 26.0*z), pen(ACCENT, 3.1*z))
+        c.cubic_bezier(pt(7.0*z, 25.0*z), pt(7.0*z, 12.0*z), pt(25.0*z, 20.0*z), pt(25.0*z, 6.0*z), pen(LILAC, 3.1*z))
+        dot(mut c, 7.0*z, 6.0*z, 4.8*z, ACCENT)
+        dot(mut c, 7.0*z, 26.0*z, 4.8*z, ACCENT)
+        dot(mut c, 25.0*z, 6.0*z, 4.8*z, LILAC)
+        for x in [7.0f32, 25.0] { dot(mut c, x*z, 6.0*z, 1.9*z, BAR) }
+        dot(mut c, 7.0*z, 26.0*z, 1.9*z, BAR)
+    }
+}
+
+fn path_label(mut v: ui.View<Msg>, path: str, width: f32) -> str {
+    let clean = single_line(path)
+    let font = ui.Font.sized(11.5, ui.FACE_REGULAR)
+    if v.measure_text(clean, font) <= width { return clean }
+    let left = fit(mut v, clean, width * 0.36, 11.5)
+    let remaining = width - v.measure_text(left, font)
+    let lo: u64 = 0
+    let hi = clean.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        let start = clean.floor_char_boundary(mid)
+        if v.measure_text(clean[start..clean.len()], font) <= remaining { hi = mid } else { lo = mid + 1 }
+    }
+    let right = clean[clean.floor_char_boundary(lo)..clean.len()]
+    "$left$right"
+}

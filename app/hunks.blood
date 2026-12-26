@@ -1,0 +1,77 @@
+namespace switchyard
+
+/// Hunk operations use only Git's original bytes for regular, modified files.
+/// New files, chmod, submodules, renames and truncated previews keep whole-file actions.
+fn can_split(file: Change, data: str) -> bool {
+    if file.side == Side.History || file.status != "M" || !file.source.is_empty() ||
+        !data.starts_with("diff --git ") || data.contains("\ndiff --git ") ||
+        data.contains("�") || !data.ends_with("\n") { return false }
+    let marker = data.find("\n@@ ") ?? data.len()
+    if marker == data.len() { return false }
+    let header = data[0..marker].clone().split("\n")
+    header.len() == 4 && header[1].starts_with("index ") &&
+        (header[1].ends_with(" 100644") || header[1].ends_with(" 100755")) &&
+        header[2].starts_with("--- ") && header[3].starts_with("+++ ")
+}
+
+/// The view expands tabs and shortens long lines. Never rebuild a patch from displayed text.
+/// Keep the original LF/CRLF, leading spaces, no-final-newline markers and quoted path names.
+fn fragment(p: Patch, number: u64) -> str {
+    if number == 0 || !p.splittable || p.limited { return "" }
+    let raw = p.raw
+    let first = raw.find("\n@@ ") ?? raw.len()
+    if first == raw.len() { return "" }
+    let at = first
+    let i: u64 = 1
+    while at < raw.len() {
+        let next = raw.find_from("\n@@ ", at + 1) ?? raw.len()
+        if i == number {
+            let end = if next == raw.len() { next } else { next + 1 }
+            let selected = raw[0..first].clone()
+            selected.push(raw[at..end])
+            return move selected
+        }
+        at = next
+        i += 1
+    }
+    ""
+}
+
+fn hunk_action(r: Snapshot, p: Patch, number: u64) -> Action {
+    let a = action(r, if p.file.side == Side.Index { Verb.Unstage } else { Verb.Stage })
+    a.file = p.file.clone()
+    a.hunk = number
+    a.value = fragment(p, number)
+    a
+}
+
+/// Validate again on the background worker before sending exactly one hunk to Git.
+/// --cached updates the index only. Git checks the context and applies the patch atomically.
+fn apply_hunk(g: Git, root: str, a: Action) -> str needs { std.sys.Process } fails { Problem } {
+    if a.hunk == 0 || a.value.is_empty() ||
+        !((a.file.side == Side.Work && a.verb == Verb.Stage) || (a.file.side == Side.Index && a.verb == Verb.Unstage)) {
+        fail Problem { message: "Select a hunk from a complete text diff." }
+    }
+    let current = preview(g, root, a.file)?
+    let data = fragment(current, a.hunk)
+    if data != a.value {
+        fail Problem { message: "This diff changed after you opened it. Review the refreshed hunk and try again." }
+    }
+    let args: Vec<str> = ["apply", "--cached", "--whitespace=nowarn"]
+    if a.verb == Verb.Unstage { args.push("--reverse") }
+    args.push("-")
+    let pipe = std.sys.spawn_stdin(command(g, root, args, 30)) catch {
+        std.sys.IoError { .. } => fail Problem { message: "Could not start git apply." }
+    }
+    let sent = try pipe.write_all(data)
+    if sent.is_err() {
+        pipe.abort()
+        fail Problem { message: "Could not send the selected hunk to Git." }
+    }
+    let result = pipe.close() catch {
+        std.sys.IoError { .. } => fail Problem { message: "Git could not finish applying the hunk. Review the refreshed index." }
+    }
+    if result.status is .Code { code: 0 } { return "" }
+    let message = result.stderr.trim()
+    fail Problem { message: if message.is_empty() { "Git could not apply this hunk." } else { clipped(message, 3200) } }
+}

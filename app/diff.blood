@@ -1,0 +1,163 @@
+namespace switchyard
+
+struct Detail {
+    oid: str = ""
+    base: str = ""
+    author: str = ""
+    date: str = ""
+    body: str = ""
+    files: Vec<Change> = []
+}
+
+fn name_status(data: str) -> Vec<Change> {
+    let fields = data.split("\0")
+    let result: Vec<Change> = []
+    let i: u64 = 0
+    while i + 1 < fields.len() && !fields[i].is_empty() {
+        let kind = fields[i][0..1].clone()
+        i += 1
+        let source = ""
+        if kind == "R" || kind == "C" {
+            source = fields[i].clone()
+            i += 1
+        }
+        if i >= fields.len() || fields[i].is_empty() { break }
+        result.push(Change { status: kind, source, path: fields[i].clone(), side: .History })
+        i += 1
+    }
+    result
+}
+
+/// Compare merges to their first parent, and root commits to the empty tree via Git's
+/// --root. Use the actual object IDs supplied by Git, including in SHA-256 repositories.
+fn revisions(oid: str, base: str, names: bool) -> Vec<str> {
+    let args: Vec<str> = []
+    if base.is_empty() {
+        args = ["show", "--format=", "--root", oid.clone()]
+    } else {
+        args = ["diff", base.clone(), oid.clone()]
+    }
+    args.push("--no-ext-diff")
+    args.push("--no-textconv")
+    args.push("--find-renames")
+    if names {
+        args.push("--name-status")
+        args.push("-z")
+    } else { args.push("--patch") }
+    args.push("--")
+    args
+}
+
+fn inspect(g: Git, root: str, oid: str, compare: str = "") -> Detail
+        needs { std.sys.Process } fails { Problem } {
+    let info = execute(g, root, ["show", "-s", "--format=%P%x00%an <%ae>%x00%ai%x00%B", oid.clone(), "--"], .Display)?
+    let meta = info.split("\0")
+    if meta.len() < 4 { fail Problem { message: "Incomplete commit metadata." } }
+    let base = compare.clone()
+    if base.is_empty() && !meta[0].is_empty() { base = meta[0].split(" ")[0].clone() }
+    let paths = execute(g, root, revisions(oid, base, true))?
+    Detail { oid: oid.clone(), base, author: meta[1].clone(), date: meta[2].clone(),
+        body: meta[3].trim_end(), files: name_status(paths) }
+}
+
+@derive(Copy, Eq)
+enum LineKind { Add, Remove, Same, Header, Info }
+
+struct Line {
+    kind: LineKind
+    text: str
+    old: u64 = 0
+    new: u64 = 0
+    hunk: u64 = 0
+}
+
+struct Patch {
+    file: Change = Change {}
+    lines: Vec<Line> = []
+    added: u64 = 0
+    removed: u64 = 0
+    limited: bool = false
+    splittable: bool = false
+    hunk_count: u64 = 0
+    raw: str = ""
+}
+
+fn hunk_start(range: str) -> u64 {
+    if range.len() < 2 || !range.is_char_boundary(1) { return 0 }
+    let end = range.find(",") ?? range.len()
+    if end <= 1 { return 0 }
+    std.num.parse_u64(range[1..end]) ?? 0
+}
+
+fn parse_patch(file: Change, move data: str) -> Patch {
+    let patch = Patch { file: file.clone(), splittable: can_split(file, data) }
+    let number: u64 = 0
+    let old: u64 = 0
+    let new: u64 = 0
+    let hunk = false
+    for text in data.lines() {
+        if patch.lines.len() >= 12000 { patch.limited = true; break }
+        if text.starts_with("diff --git ") { hunk = false; continue }
+        if text.starts_with("@@ ") {
+            let parts = text.split(" ")
+            if parts.len() >= 3 {
+                old = hunk_start(parts[1])
+                new = hunk_start(parts[2])
+                hunk = true
+            }
+            number += 1
+            patch.lines.push(Line { kind: .Header, text: text.clone(), hunk: number })
+            continue
+        }
+        if !hunk && (text.starts_with("index ") || text.starts_with("+++ ") || text.starts_with("--- ")) { continue }
+        if text.len() > 3200 { patch.splittable = false }
+        let line = Line { kind: .Info, text: clipped(text.replace("\t", "    "), 3200) }
+        if hunk && text.starts_with("+") {
+            line.kind = .Add
+            line.new = new
+            new += 1
+            patch.added += 1
+        } else if hunk && text.starts_with("-") {
+            line.kind = .Remove
+            line.old = old
+            old += 1
+            patch.removed += 1
+        } else if hunk && text.starts_with(" ") {
+            line.kind = .Same
+            line.old = old
+            line.new = new
+            old += 1
+            new += 1
+        }
+        patch.lines.push(move line)
+    }
+    if patch.limited { patch.splittable = false }
+    patch.hunk_count = number
+    patch.raw = move data
+    patch
+}
+
+fn paths(mut args: Vec<str>, file: Change) {
+    if !file.source.is_empty() { args.push(file.source.clone()) }
+    args.push(file.path.clone())
+}
+
+fn preview(g: Git, root: str, file: Change, oid: str = "", base: str = "") -> Patch
+        needs { std.sys.Process } fails { Problem } {
+    if file.path.is_empty() { return Patch {} }
+    let args: Vec<str> = ["diff", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/",
+        "--unified=3", "--inter-hunk-context=0"]
+    let untracked = file.status == "?" && file.side == Side.Work
+    if file.side == Side.History {
+        if oid.is_empty() { fail Problem { message: "Choose a commit to inspect." } }
+        args = revisions(oid, base, false)
+    } else {
+        if file.side == Side.Index { args.push("--cached") }
+        if untracked { args.push("--no-index") }
+        args.push("--")
+        if untracked { args.push("/dev/null") }
+    }
+    paths(mut args, file)
+    let diff = execute(g, root, args, if untracked { .Untracked } else { .Display })?
+    parse_patch(file, move diff)
+}

@@ -1,0 +1,199 @@
+namespace switchyard
+
+struct Launch {
+    paths: Vec<str> = []
+    view: Page = .History
+    select: u64 = 0
+    panel: str = ""
+    clean: bool = false
+    width: f32 = 1300.0
+    height: f32 = 814.0
+    scripted: bool = false
+    smoke: bool = false
+}
+
+fn launch_options(args: Vec<str>) -> Launch {
+    let opts = Launch {}
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i]
+        let value = args.get_cloned(i + 1) ?? ""
+        i += 1
+        match arg {
+            "--repo" => { opts.paths.push(value.clone()); i += 1 }
+            "--headless-render" | "--frames" => { opts.scripted = true; opts.clean = true; i += 1 }
+            "--no-session" => opts.clean = true
+            "--smoke-window" => { opts.smoke = true; opts.clean = true }
+            "--changes" => opts.view = .Changes
+            "--worktrees" => opts.view = .Worktrees
+            "--commit" => { opts.select = std.num.parse_u64(value) ?? 0; i += 1 }
+            "--panel" => { opts.panel = value.clone(); i += 1 }
+            "--width" => { opts.width = std.num.clamp(std.num.parse_u64(value) ?? 1300, 940u64, 4000u64).to_f32(); i += 1 }
+            "--height" => { opts.height = std.num.clamp(std.num.parse_u64(value) ?? 814, 590u64, 2400u64).to_f32(); i += 1 }
+            _ => if !arg.starts_with("-") { opts.paths.push(arg.clone()) }
+        }
+    }
+    opts
+}
+
+fn boot(g: Git, opts: Launch, session: Session) -> State needs { std.sys.Fs, std.sys.Process } {
+    let s = State { recent: session.recents.clone(), width: opts.width, height: opts.height, smoke: opts.smoke }
+    for root in session.projects {
+        if !root.is_empty() && (std.sys.Fs.exists(root) ?? false) {
+            s.projects.push(Project { repo: Snapshot { root: root.clone() } })
+        }
+    }
+    if !s.projects.is_empty() { s.active = std.num.min(session.selected, s.projects.len() - 1) }
+    for path in opts.paths {
+        let j = Job { kind: .Open, root: path.clone() }
+        finish(mut s, do_job(g, move j))
+    }
+    if s.projects.is_empty() { return move s }
+    let i = s.active
+    s.projects[i].page = opts.view
+    if !s.projects[i].loaded && !opts.scripted && !opts.smoke && opts.select == 0 {
+        refresh(mut s)
+        return move s
+    }
+    if !s.projects[i].loaded || opts.view == Page.Changes {
+        let j = Job { kind: .Refresh, root: s.projects[i].repo.root.clone(), want_preview: opts.view == Page.Changes }
+        finish(mut s, do_job(g, move j))
+    }
+    if opts.select > 0 && opts.select <= s.projects[i].repo.log.len() {
+        let j = Job { kind: .Detail, root: s.projects[i].repo.root.clone(), oid: s.projects[i].repo.log[opts.select - 1].oid.clone() }
+        finish(mut s, do_job(g, move j))
+    }
+    if opts.scripted {
+        match opts.panel {
+            "branch" => if !s.projects[i].repo.refs.is_empty() { s.panel = .Branch }
+            "worktree" => open_action(mut s, .NewTree, "HEAD")
+            "projects" => s.panel = .Projects
+            "repository" => s.panel = .Repository
+            "branches" => s.panel = .Branches
+            "search" => s.projects[i].finding = true
+            "tree" => if !s.projects[i].repo.trees.is_empty() {
+                s.selected_tree = s.projects[i].repo.trees.len() - 1
+                s.panel = .Tree
+            }
+            "help" => s.panel = .Help
+            _ => {}
+        }
+    }
+    move s
+}
+
+fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+    let title = if s.projects.is_empty() { "Switchyard" }
+        else { "${filename(s.projects[s.active].repo.root)}  —  Switchyard" }
+    sh.window_with(ui.app.MAIN, title, ui.app.WindowSpec {
+        kind: .Standard {
+            initial_size: ui.app.Size.new(s.width, s.height)
+            min: .Some(ui.app.Size.new(940.0, 590.0))
+        },
+        capacity: 4096
+    })
+    if !s.note.is_empty() && !s.busy() { sh.every("notice", std.time.millis(3300), .Dismiss) }
+    if s.smoke { sh.every("smoke-step", std.time.millis(80), .Tick) }
+    if s.busy() { sh.every("jobs", std.time.millis(32), .Tick) }
+    else if !s.projects.is_empty() && s.panel == Panel.None {
+        sh.every("refresh", std.time.millis(15000), .AutoRefresh)
+    }
+}
+
+fn desktop_effects(mut s: State, file: str, handle: u64)
+        needs { ui.WindowHost, ui.desktop.Host, std.sys.Fs } {
+    if s.picker || s.pick_tree {
+        let parent = s.pick_tree
+        s.picker = false
+        s.pick_tree = false
+        let picker = ui.desktop.OpenFileOptions {
+            title: .Some(if parent { "Choose a parent folder" } else { "Open a Git repository" }),
+            prompt: .Some(if parent { "Choose" } else { "Open" }),
+            can_choose_files: false, can_choose_directories: true
+        }
+        try {
+            if ui.desktop.open_files(picker)? is .Some(paths) && !paths.is_empty() {
+                if parent {
+                    let child = filename(s.path)
+                    s.path = std.path.join(paths[0], if child.is_empty() { "worktree" } else { child.clone() })
+                } else { open_project(mut s, paths[0]) }
+            }
+        } catch { ui.desktop.Error.Unsupported => s.panel = .Projects
+            _ => report(mut s, "The folder picker could not open. Enter a path in Projects.") }
+    }
+    if !s.copy.is_empty() {
+        let ok = ui.engine.host_clipboard_write(handle, s.copy)
+        s.copy = ""
+        s.note = if ok { "Copied to clipboard" } else { "Clipboard unavailable" }
+    }
+    if !s.reveal.is_empty() {
+        try { ui.desktop.reveal_file(s.reveal)? }
+        catch { _ => report(mut s, "Could not reveal this path in the file manager.") }
+        s.reveal = ""
+    }
+    if s.persist {
+        s.persist = false
+        try { save_session(file, s.session())? }
+        catch { std.sys.IoError { .. } => s.note = "Could not save open projects." }
+    }
+}
+
+fn window_loop(mut s: State, file: str, requests: std.sync.Channel<Job>, replies: std.sync.Channel<Answer>)
+        -> u8 needs { ui.WindowHost, ui.desktop.Host, std.sys.Fs } {
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    let smoke_step: u64 = 0
+    while r.next(mut s, shell, draw, update) {
+        if s.smoke && !s.busy() {
+            if s.panel == Panel.Error || s.projects.is_empty() { return 3 }
+            if smoke_step == 0 {
+                s.projects[s.active].page = .Changes
+                refresh(mut s)
+            } else if smoke_step == 1 {
+                s.projects[s.active].page = .Worktrees
+                r.invalidate_all()
+            } else {
+                return if r.is_open(ui.app.MAIN) { 0 } else { 2 }
+            }
+            smoke_step += 1
+        }
+        let changed = s.picker || s.pick_tree || !s.copy.is_empty() || !s.reveal.is_empty()
+        desktop_effects(mut s, file, r.window_handle(ui.app.MAIN))
+        if changed { r.invalidate_all() }
+        if move s.pending is .Some(job) {
+            s.pending = .None
+            if requests.try_send(move job) is .Err(_) {
+                s.running = ""
+                report(mut s, "Could not queue a Git command.")
+                r.invalidate_all()
+            }
+        } else { s.pending = .None }
+        loop {
+            let .Ok(result) = replies.try_recv() else { break }
+            finish(mut s, move result)
+            r.invalidate_all()
+        }
+        if r.open_error_count() > 0 { return 2 }
+    }
+    if r.open_error_count() > 0 { 2 } else { 0 }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live } {
+        let opts = launch_options(std.os.args())
+        let file = if opts.clean { "" } else { settings_file() }
+        let g = git_host()
+        let s = boot(g, opts, load_session(file))
+        let requests = std.sync.Channel.unbounded<Job>()
+        let replies = std.sync.Channel.unbounded<Answer>()
+        defer requests.release()
+        defer replies.release()
+        scope {
+            let worker = fork { process_jobs(g, requests, replies) }
+            let code = window_loop(mut s, file, requests, replies)
+            requests.close()
+            worker.join_ok()
+            code
+        }
+    }
+}

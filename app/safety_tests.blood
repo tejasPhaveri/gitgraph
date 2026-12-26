@@ -1,0 +1,142 @@
+namespace switchyard
+
+test "first branch and staged-content drift checks use the current index rather than the working copy" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("yard-index")?
+        defer tmp.close_quiet()
+        let g = git_host()
+        let root = tmp.path()
+        test_repo(g, root)?
+        apply(g, root, .Create, "HEAD", "starting")?
+        assert status(g, root)?.branch == "starting"
+        let path = tmp.join("version.txt")?
+        std.sys.write_text(path, "reviewed\n")?
+        apply(g, root, .StageAll)?
+        let stale = action(status(g, root)?, .Commit)
+        stale.value = "Would include a different blob"
+        std.sys.write_text(path, "changed by another client\n")?
+        apply(g, root, .StageAll)?
+        assert (try perform(g, root, stale)).is_err()
+        let now = status(g, root)?
+        assert now.oid.is_empty() && now.count(.Index) == 1
+        let actual = action(now, .Commit)
+        actual.value = "Save just the index"
+        std.sys.write_text(path, "new local edit\n")?
+        let _ = perform(g, root, actual)?
+        assert execute(g, root, ["show", "HEAD:version.txt"])? == "changed by another client\n"
+        assert std.sys.Fs.read_text(path)? == "new local edit\n"
+    }
+}
+
+test "merge conflict is reported with fresh state, abort restores the starting branch" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("yard-conflict")?
+        defer tmp.close_quiet()
+        let g = git_host()
+        let root = tmp.path()
+        test_repo(g, root)?
+        let f = tmp.join("conflict")?
+        std.sys.write_text(f, "base\n")?
+        apply(g, root, .StageAll)?
+        apply(g, root, .Commit, "", "base")?
+        apply(g, root, .Create, "HEAD", "topic")?
+        std.sys.write_text(f, "topic\n")?
+        apply(g, root, .StageAll)?
+        apply(g, root, .Commit, "", "one")?
+        apply(g, root, .Switch, "main")?
+        std.sys.write_text(f, "main\n")?
+        apply(g, root, .StageAll)?
+        apply(g, root, .Commit, "", "two")?
+        let cmd = action(status(g, root)?, .Merge, "refs/heads/topic")
+        let answer = do_job(g, Job { kind: .Change, root: root.clone(), action: .Some(cmd) })
+        assert !answer.succeeded && !answer.problem.is_empty()
+        let .Some(r) = answer.snapshot else { assert false; return }
+        assert r.operation == "Merge" && r.changes.len() == 1 && r.changes[0].status == "U"
+        apply(g, root, .AbortOp, "Merge")?
+        let after = read_repo(g, root, "", 30)?
+        assert after.operation.is_empty() && after.branch == "main"
+        assert after.changes.is_empty() && std.sys.Fs.read_text(f)? == "main\n"
+    }
+}
+
+test "cherry-pick, revert, rename preview, unstage rename and binary patches" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("yard-pick")?
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        let g = git_host()
+        test_repo(g, root)?
+        let file = tmp.join("old name.txt")?
+        std.sys.write_text(file, "one\n")?
+        apply(g, root, .StageAll)?
+        apply(g, root, .Commit, "", "first")?
+        let first = status(g, root)?.oid
+        apply(g, root, .Create, "HEAD", "topic")?
+        std.sys.write_text(file, "two\n")?
+        apply(g, root, .StageAll)?
+        apply(g, root, .Commit, "", "second")?
+        let second = status(g, root)?.oid
+        apply(g, root, .Switch, "main")?
+        apply(g, root, .Pick, second)?
+        let picked = status(g, root)?.oid
+        assert std.sys.Fs.read_text(file)? == "two\n"
+        apply(g, root, .Revert, picked)?
+        assert std.sys.Fs.read_text(file)? == "one\n"
+        assert inspect(g, root, status(g, root)?.oid, first)?.files.is_empty()
+        let _ = execute(g, root, ["mv", "--", "old name.txt", "new name.txt"])?
+        let rename = status(g, root)?.changes[0].clone()
+        assert rename.source == "old name.txt" && rename.status == "R"
+        assert preview(g, root, rename)?.raw.contains("rename from")
+        index_action(g, root, .Unstage, rename)?
+        assert status(g, root)?.count(.Index) == 0
+        std.sys.Fs.write(tmp.join("binary")?, [0, 1, 2, 3, 255])?
+        let patch = preview(g, root, Change { path: "binary", status: "?" })?
+        assert patch.raw.contains("Binary files") && patch.added == 0
+    }
+}
+
+test "a missing nested repository never falls back to staging in its parent" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("yard-parent")?
+        defer tmp.close_quiet()
+        let g = git_host()
+        let root = tmp.path()
+        test_repo(g, root)?
+        let child = tmp.join("folder")?
+        std.sys.Fs.make_dir_all(child)?
+        std.sys.write_text(std.path.join(child, "keep.txt"), "local changes")?
+        let stale = action(status(g, root)?, .StageAll)
+        assert (try perform(g, child, stale)).is_err()
+        assert status(g, root)?.count(.Index) == 0
+        let bad = do_job(g, Job { kind: .Refresh, root: child.clone() })
+        assert !bad.problem.is_empty() && bad.snapshot.is_none()
+        let opened = do_job(g, Job { kind: .Open, root: child.clone() })
+        assert opened.problem.is_empty() && opened.snapshot.is_some()
+    }
+}
+
+test "repository worker responds off the window thread and drains after close" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.with_prefix("yard-jobs")?
+        defer tmp.close_quiet()
+        let g = git_host()
+        let root = tmp.path()
+        test_repo(g, root)?
+        let requests = std.sync.Channel.new<Job>(1)
+        let replies = std.sync.Channel.new<Answer>(1)
+        defer requests.release()
+        defer replies.release()
+        scope {
+            let worker = fork { process_jobs(g, requests, replies) }
+            let queued = requests.try_send(Job { kind: .Open, root: root.clone() })
+            requests.close()
+            let out = replies.recv_timeout(10000000000)
+            worker.join_ok()
+            assert queued.is_ok()
+            let .Ok(answer) = move out else { assert false; return }
+            assert answer.problem.is_empty()
+            let .Some(snap) = move answer.snapshot else { assert false; return }
+            assert snap.root == root && snap.branch == "main"
+        }
+    }
+}

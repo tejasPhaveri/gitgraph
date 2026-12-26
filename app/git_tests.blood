@@ -1,0 +1,25 @@
+namespace switchyard
+
+test "Git takes literal arguments and preserves paths with spaces" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("switchyard")?
+        defer dir.close_quiet()
+        let g = git_host()
+        let p = std.path.join(dir.path(), "a repo ü ")
+        std.sys.Fs.make_dir_all(p)?
+        let _ = execute(g, p, ["init", "-b", "main"])?
+        assert resolve_root(g, p)? == p
+        let file = "odd ; [x] ☃.txt"
+        std.sys.write_text(std.path.join(p, file), "one\n")?
+        let _ = execute(g, p, ["add", "--", file.clone()])?
+        assert execute(g, p, ["ls-files", "-z"])? == "$file\0"
+        let bad = try resolve_root(g, dir.path())
+        assert bad.is_err()
+    }
+}
+
+test "bounded labels keep valid Unicode" {
+    assert clipped("éclair", 1) == "…"
+    assert clipped("a📌b", 5) == "a📌…"
+    assert short_id("abcd") == "abcd"
+}

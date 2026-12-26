@@ -1,0 +1,104 @@
+namespace switchyard
+
+fn tab_strip() -> ui.Id { ui.key("root").child("workspace").child("tabs") }
+
+fn visit(mut w: ui.Scene<Msg>, mut s: State, id: ui.Id) {
+    let r = w.rect_of(id) ?? ui.Rect.zero()
+    assert r.w > 0.0 && r.h > 0.0
+    send_input(mut w, mut s, .Move { x: r.x + 0.45 * r.w, y: r.y + 0.5 * r.h })
+    present(mut w, s)
+}
+
+test "compact navigation shows search only on request and escape restores unfiltered history" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("yard-find")?
+        defer tmp.close_quiet()
+        let g = git_host()
+        let root = tmp.path()
+        test_repo(g, root)?
+        let _ = execute(g, root, ["commit", "--allow-empty", "-m", "First"])?
+        let _ = execute(g, root, ["commit", "--allow-empty", "-m", "Second"])?
+        let s = boot(g, Launch { paths: [root.clone()] }, Session {})
+        let w = ui.Scene.open<Msg>(4096, 940.0, 590.0)
+        w.prefer(.Instant)
+        present(mut w, s)
+        let nav = nav_bar()
+        let tools = nav.child("tools")
+        let field = tools.child("find").child("query")
+        let graph = area().child("main").child("history").child("split").child("commits")
+        assert w.rect_of(field).is_none()
+        click(mut w, mut s, tools.child("search"))
+        assert s.projects[0].finding && w.rect_of(field).is_some()
+        send_input(mut w, mut s, .Commit { text: "First" })
+        present(mut w, s)
+        assert s.projects[0].search == "First"
+        let list = graph.child("graph-$root--first").child("commit")
+        assert w.rect_of(list.index(1)).is_some() && w.rect_of(list.index(0)).is_none()
+        send_input(mut w, mut s, .Key { key: .Escape })
+        present(mut w, s)
+        assert !s.projects[0].finding && s.projects[0].search.is_empty() && w.rect_of(field).is_none()
+        let head = graph.child("graph-$root--").child("commit").index(0)
+        assert w.rect_of(head.child("more")).is_none()
+        visit(mut w, mut s, head)
+        click(mut w, mut s, head.child("more"))
+        assert s.panel == Panel.Commit && s.selected_oid == s.projects[0].repo.oid
+        click(mut w, mut s, sheet().child("header").child("close"))
+        click(mut w, mut s, nav.child("trees"))
+        send_input(mut w, mut s, .Key { key: .Char { ch: 'f' }, mods: .{ cmd: true } })
+        present(mut w, s)
+        assert s.projects[0].page == Page.History && w.rect_of(field).is_some()
+        send_input(mut w, mut s, .Commit { text: "Second" })
+        present(mut w, s)
+        assert s.projects[0].search == "Second"
+        click(mut w, mut s, tools.child("find").child("clear"))
+        assert s.projects[0].search.is_empty() && w.rect_of(field).is_none()
+    }
+}
+
+test "one branch chooser searches tags and local branches and allows clearing an explicit scope" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("yard-choose")?
+        defer tmp.close_quiet()
+        let g = git_host()
+        let root = tmp.path()
+        test_repo(g, root)?
+        let _ = execute(g, root, ["commit", "--allow-empty", "-m", "Base"])?
+        let _ = execute(g, root, ["tag", "launch-one"])?
+        let _ = execute(g, root, ["branch", "launch-docs"])?
+        let _ = execute(g, root, ["commit", "--allow-empty", "-m", "Later"])?
+        let s = boot(g, Launch { paths: [root.clone()] }, Session {})
+        let w = ui.Scene.open<Msg>(4096, 940.0, 590.0)
+        w.prefer(.Instant)
+        present(mut w, s)
+        click(mut w, mut s, tab_strip().child("branch"))
+        assert s.panel == Panel.Branches
+        send_input(mut w, mut s, .Commit { text: "launch" })
+        present(mut w, s)
+        assert s.find_ref == "launch"
+        let list = sheet().child("content").child("matches-launch")
+        let tag: u64 = 0
+        for i in 0..s.projects[0].repo.refs.len() {
+            let ref = s.projects[0].repo.refs[i]
+            assert w.rect_of(list.child("result-$i")).is_some() == ref.name.starts_with("launch")
+            if ref.kind == RefKind.Tag { tag = i }
+        }
+        click(mut w, mut s, list.child("result-$tag"))
+        assert s.panel == Panel.Branch
+        click(mut w, mut s, sheet().child("items").child("history"))
+        settle(g, mut s)
+        assert s.projects[0].filter == "refs/tags/launch-one" && s.projects[0].repo.log.len() == 1
+        present(mut w, s)
+        let reset = nav_bar().child("tools").child("reset")
+        click(mut w, mut s, reset)
+        settle(g, mut s)
+        present(mut w, s)
+        assert s.projects[0].repo.log.len() == 2 && w.rect_of(reset).is_none()
+        click(mut w, mut s, tab_strip().child("options"))
+        let items = sheet().child("items")
+        assert s.panel == Panel.Repository && w.rect_of(items.child("fetch")).is_none()
+        assert w.rect_of(items.child("stashes")).is_none()
+        click(mut w, mut s, items.child("refresh"))
+        assert s.panel == Panel.None
+        settle(g, mut s)
+    }
+}

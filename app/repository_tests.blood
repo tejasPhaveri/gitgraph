@@ -1,0 +1,89 @@
+namespace switchyard
+
+fn test_repo(g: Git, p: str) needs { std.sys.Process } fails { Problem } {
+    let _ = execute(g, p, ["init", "-b", "main"])?
+    let _ = execute(g, p, ["config", "user.name", "Test Author"])?
+    let _ = execute(g, p, ["config", "user.email", "test@example.invalid"])?
+    let _ = execute(g, p, ["config", "commit.gpgsign", "false"])?
+    let _ = execute(g, p, ["config", "tag.gpgsign", "false"])?
+    let _ = execute(g, p, ["config", "core.hooksPath", ".git/no-hooks"])?
+}
+
+test "status tracks both sides, rename pairs, conflicts and literal filenames" {
+    let input = "# branch.oid 0123\0# branch.head qa\0# branch.upstream upstream/qa\0# branch.ab +2 -4\0"
+    input.push("1 MM N... 100644 100644 100644 a b  has spaces \0")
+    input.push("2 R. N... 100644 100644 100644 a b R100 new\nname\0old name\0")
+    input.push("u UU N... 100644 100644 100644 100644 a b c collision\0? leaf\tfile\0")
+    let r = parse_status(input)?
+    assert r.branch == "qa" && r.oid == "0123"
+    assert r.upstream == "upstream/qa"
+    assert r.ahead == 2 && r.behind == 4
+    assert r.changes.len() == 5 && r.unique_count() == 4
+    assert r.count(.Index) == 2 && r.count(.Work) == 3
+    assert r.changes[0].path == " has spaces " && r.changes[1].side == Side.Work
+    assert r.changes[2].source == "old name" && r.changes[2].path == "new\nname"
+    assert r.changes[3].status == "U" && r.changes[3].path == "collision"
+    assert r.changes[4].path == "leaf\tfile"
+    assert (try parse_status("2 R. N... 1 2 3 a b R100 dest\0")).is_err()
+}
+
+test "a merge and a shared parent form a continuous two-lane graph" {
+    let commits: Vec<Commit> = [
+        Commit { oid: "tip", parents: ["left", "right"] },
+        Commit { oid: "right", parents: ["base"] },
+        Commit { oid: "left", parents: ["base"] },
+        Commit { oid: "base" },
+        Commit { oid: "other" }
+    ]
+    assert connect(mut commits) == 2
+    assert !commits[0].incoming && commits[0].lane == 0
+    assert commits[0].edges.len() == 2 && commits[0].edges[1].to_lane == 1
+    assert commits[1].incoming && commits[1].lane == 1 && commits[1].edges.len() == 2
+    assert commits[2].incoming && commits[2].lane == 0
+    assert commits[2].edges[1].to_lane == commits[3].lane
+    assert commits[3].incoming && commits[3].edges.is_empty()
+    assert commits[4].lane == 0 && !commits[4].incoming
+}
+
+test "empty, staged, dirty, merged, tagged, filtered, detached and linked repositories" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("yard")?
+        defer tmp.close_quiet()
+        let path = tmp.join("sample")?
+        let wt = tmp.join("second tree")?
+        let g = git_host()
+        std.sys.Fs.make_dir_all(path)?
+        test_repo(g, path)?
+        let empty = read_repo(g, path, "", 100)?
+        assert empty.log.is_empty() && empty.oid.is_empty() && empty.branch == "main"
+        let note = std.path.join(path, "notes.txt")
+        std.sys.write_text(note, "first\n")?
+        let _ = execute(g, path, ["add", "--", "notes.txt"])?
+        let _ = execute(g, path, ["commit", "-m", "Initial state"])?
+        let _ = execute(g, path, ["tag", "-a", "v1", "-m", "Stable"])?
+        let _ = execute(g, path, ["switch", "-c", "feature"])?
+        let _ = execute(g, path, ["commit", "--allow-empty", "-m", "Add navigation"])?
+        let _ = execute(g, path, ["switch", "main"])?
+        let _ = execute(g, path, ["merge", "--no-ff", "--no-edit", "feature"])?
+        let _ = execute(g, path, ["worktree", "add", wt.clone(), "feature"])?
+        std.sys.write_text(note, "second\n")?
+        let _ = execute(g, path, ["add", "--", "notes.txt"])?
+        std.sys.write_text(note, "third\n")?
+        let repo = read_repo(g, path, "", 100)?
+        assert repo.log.len() == 3 && repo.log[0].parents.len() == 2
+        assert repo.lanes == 2 && repo.refs.len() == 3
+        let _ = execute(g, path, ["branch", "aaa-release"])?
+        let many = read_repo(g, path, "", 100)?
+        assert many.log[0].labels.len() == 2 && many.refs[many.log[0].labels[0]].name == "main"
+        assert repo.log[2].labels.len() == 1 && repo.log[2].subject == "Initial state"
+        assert repo.log[1].author == "Test Author" && matches(repo, repo.log[1], "nav")
+        assert matches(repo, repo.log[2], "v1")
+        assert repo.changes.len() == 2 && repo.count(.Work) == 1
+        assert repo.trees.len() == 2 && repo.tree_for("feature") == wt
+        let feature = read_repo(g, path, "refs/heads/feature", 1)?
+        assert feature.more && feature.log.len() == 1 && feature.log[0].subject == "Add navigation"
+        let _ = execute(g, wt, ["switch", "--detach", "v1"])?
+        let detached = read_repo(g, wt, "", 100)?
+        assert detached.branch.is_empty() && detached.oid == repo.log[2].oid
+    }
+}

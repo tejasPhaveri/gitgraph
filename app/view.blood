@@ -1,0 +1,74 @@
+namespace switchyard
+
+fn keys(s: State, mut v: ui.View<Msg>) {
+    let cmd = ui.Mods { cmd: true }
+    v.key(.Escape, .{}, .Escape)
+    if s.panel != Panel.None {
+        if s.panel == Panel.Form {
+            v.key(.Enter, cmd, .Submit)
+            if is_branch_input(s.draft.verb) || s.draft.verb == Verb.Tag || s.draft.verb == Verb.Stash {
+                v.key(.Enter, .{}, .Submit)
+            }
+        } else if s.panel == Panel.Projects { v.key(.Enter, .{}, .OpenLocation) }
+        return
+    }
+    v.key(.Char { ch: 'o' }, cmd, .Choose)
+    v.key(.Char { ch: 't' }, cmd, .Show(.Projects))
+    v.key(.Char { ch: '/' }, cmd, .Show(.Help))
+    if s.projects.is_empty() { return }
+    v.key(.Char { ch: 'r' }, cmd, .Refresh)
+    v.key(.Char { ch: 'b' }, cmd, .Show(.Branches))
+    v.key(.Char { ch: 'n' }, cmd, .Start(.Create, "HEAD"))
+    v.key(.Char { ch: 'f' }, cmd, .FocusSearch)
+    v.key(.Char { ch: 'w' }, cmd, .CloseCurrent)
+    v.key(.Char { ch: '1' }, cmd, .Go(.History))
+    v.key(.Char { ch: '2' }, cmd, .Go(.Changes))
+    v.key(.Char { ch: '3' }, cmd, .Go(.Worktrees))
+    v.key(.Char { ch: ']' }, ui.Mods { cmd: true, shift: true }, .NextTab(true))
+    v.key(.Char { ch: '[' }, ui.Mods { cmd: true, shift: true }, .NextTab(false))
+    if s.projects[s.active].page == Page.Changes { v.key(.Enter, cmd, .Run(.Commit)) }
+    if s.projects[s.active].page == Page.History {
+        v.key(.Up, .{}, .Step(-1))
+        v.key(.Down, .{}, .Step(1))
+    }
+}
+
+fn draw(_id: ui.app.Main, s: State, mut v: ui.View<Msg>) {
+    v.stack("root", ui.Box { h: .Fill, style: surface(mut v, BG) }) { mut v =>
+        if s.panel == Panel.None { keys(s, mut v) }
+        v.col("workspace", ui.Box { h: .Fill }) { mut v =>
+            if s.projects.is_empty() { welcome(s, mut v) } else { workspace(s, mut v) }
+        }
+        dialogs(s, mut v)
+    }
+}
+
+fn workspace(s: State, mut v: ui.View<Msg>) {
+    let p = s.projects[s.active]
+    let width = v.width()
+    tabs(s, mut v)
+    if !p.loaded {
+        v.col("open", ui.Box { h: .Fill, gap: 14.0, align: .Center, justify: .Center }) { mut v =>
+            label(mut v, "status", if s.busy() { "Opening repository…" } else { "Repository unavailable" }, TEXT, 18.0, ui.FACE_SEMIBOLD)
+            label(mut v, "path", path_label(mut v, p.repo.root, v.width() - 140.0), MUTED, 11.5)
+            if !s.busy() {
+                v.row("choices", ui.Box { gap: 8.0, w: .Hug }) { mut v =>
+                    button(mut v, "close", "Close tab", .CloseCurrent, .Plain)
+                    button(mut v, "retry", "Try again", .Refresh, .Bright)
+                }
+            }
+        }
+        return
+    }
+    navigation(p, mut v)
+    v.row("body", ui.Box { h: .Fill }) { mut v =>
+        v.col("main", ui.Box { h: .Fill }) { mut v =>
+            operation_bar(p.repo, mut v)
+            match p.page {
+                .History => history(p, width, mut v)
+                .Changes => changes(p, width, mut v)
+                .Worktrees => worktrees(s, width, mut v)
+            }
+        }
+    }
+}

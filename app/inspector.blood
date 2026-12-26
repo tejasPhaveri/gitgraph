@@ -1,0 +1,65 @@
+namespace switchyard
+
+fn status_color(code: str) -> u32 {
+    match code { "A" | "?" => GREEN, "R" | "C" => LILAC, "D" | "U" => RED, _ => GOLD }
+}
+
+fn status_mark(mut v: ui.View<Msg>, code: str) {
+    let rgb = status_color(code)
+    v.row("status", ui.Box { h: .Fixed(20.0), w: .Fixed(16.0), align: .Center, justify: .Center }) { mut v =>
+        mono(mut v, "code", code, rgb, 12.0)
+    }
+}
+
+fn inspector(p: Project, width: f32, mut v: ui.View<Msg>) {
+    let d = p.detail
+    vline(mut v, "info-rule")
+    v.col("info", ui.Box { w: .Fixed(width - 1.0), h: .Fill, style: surface(mut v, SIDEBAR) }) { mut v =>
+        v.row("tools", ui.Box { h: .Fixed(42.0), pad: ui.Insets.xy(12.0, 0.0), align: .Center, gap: 6.0 }) { mut v =>
+            mono(mut v, "hash", short_id(d.oid), ACCENT, 12.5)
+            glyph_button(mut v, "copy", "doc.on.doc", "⧉", .Copy(d.oid.clone()), MUTED, 25.0)
+            v.space()
+            glyph_button(mut v, "options", "ellipsis", "…", .CommitMenu(d.oid.clone()))
+            glyph_button(mut v, "close", "xmark", "×", .ClearDetail)
+        }
+        hline(mut v, "head-rule")
+        v.scroll("details-${d.oid}", ui.Box { h: .Fill }) { mut v =>
+            v.col("title", ui.Box { pad: ui.Insets.all(16.0), gap: 9.0 }) { mut v =>
+                if !p.compare.is_empty() { badge(mut v, "base", "Compared with ${short_id(d.base)}", LILAC) }
+                let lines = d.body.lines()
+                let title = lines.get_cloned(0) ?? "No subject"
+                v.text_box("title", title, .Fill, .Hug, font_style(mut v, TEXT, 16.0, ui.FACE_SEMIBOLD))
+                if lines.len() > 1 {
+                    let body = d.body.strip_prefix(title) ?? ""
+                    paragraph(mut v, "body", body.trim(), SOFT, 12.5)
+                }
+                bounded(mut v, "author", d.author, width - 35.0, SOFT, 12.0, ui.FACE_MEDIUM)
+                label(mut v, "date", d.date, MUTED, 11.5)
+                for k in 0..p.repo.refs.len() {
+                    let ref = p.repo.refs[k]
+                    if ref.oid == d.oid {
+                        badge(mut v, "ref-$k", fit(mut v, ref.name, width - 75.0, 11.0), ref_ink(ref.kind), ref_symbol(ref.kind))
+                        v.on_click(.Branch(k))
+                    }
+                }
+                button(mut v, "compare", "Compare with…", .Compare(d.oid.clone()), .Plain, "arrow.left.arrow.right", 28.0)
+            }
+            hline(mut v, "files-rule")
+            v.col("files", ui.Box { pad: ui.Insets.xy(12.0, 14.0), gap: 4.0 }) { mut v =>
+                label(mut v, "name", "Changed files   ${d.files.len()}", SOFT, 12.5, ui.FACE_SEMIBOLD)
+                if d.files.is_empty() { label(mut v, "empty", "No file changes", MUTED, 12.0) }
+                for i in 0..d.files.len() {
+                    let file = d.files[i]
+                    v.row_ix(i, ui.Box { h: .Fixed(30.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(4.0, 0.0),
+                            style: hot(mut v) }) { mut v =>
+                        v.on_click(.HistoryFile(file.clone()))
+                        status_mark(mut v, file.status)
+                        bounded(mut v, "path", file.path, width - 83.0, SOFT, 12.0)
+                        v.space()
+                        icon(mut v, "open", "chevron.right", "›", MUTED, 12.0, 9.0)
+                    }
+                }
+            }
+        }
+    }
+}

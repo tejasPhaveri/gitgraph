@@ -1,0 +1,85 @@
+namespace switchyard
+
+test "a late periodic refresh cannot swallow a click or overwrite a new selection" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("yard-refresh")?
+        defer tmp.close_quiet()
+        let g = git_host()
+        let root = tmp.path()
+        test_repo(g, root)?
+        let _ = execute(g, root, ["commit", "--allow-empty", "-m", "Root"])?
+        let _ = execute(g, root, ["branch", "side"])?
+        let s = boot(g, Launch { paths: [root.clone()] }, Session {})
+        s.projects[0].filter = "refs/heads/side"
+        refresh(mut s, true)
+        let .Some(j) = std.mem.replace(mut s.pending, .None) else { assert false; return }
+        let answer = do_job(g, move j)
+        let w = ui.Scene.open<Msg>(4096, 940.0, 590.0)
+        w.prefer(.Instant)
+        present(mut w, s)
+        let _ = execute(g, root, ["branch", "-d", "side"])?
+        std.sys.write_text(tmp.join("new.txt")?, "new\n")?
+        click(mut w, mut s, nav_bar().child("changes"))
+        assert s.busy() && !s.refreshing && s.projects[0].page == Page.Changes
+        finish(mut s, move answer)
+        assert s.busy() && s.pending.is_some()
+        settle(g, mut s)
+        assert s.projects[0].filter.is_empty()
+        assert s.projects[0].repo.log.len() == 1 && s.projects[0].patch.added == 1
+    }
+}
+
+test "editing the next commit message while Git runs preserves that draft" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("yard-draft")?
+        defer tmp.close_quiet()
+        let g = git_host()
+        let root = tmp.path()
+        test_repo(g, root)?
+        std.sys.write_text(tmp.join("line.txt")?, "a line\n")?
+        apply(g, root, .StageAll)?
+        let s = boot(g, Launch { paths: [root.clone()] }, Session {})
+        edit(mut s, .Summary, "First change")
+        edit(mut s, .Description, "Across two paragraphs")
+        run_now(mut s, .Commit)
+        edit(mut s, .Summary, "Next change")
+        settle(g, mut s)
+        assert s.projects[0].summary == "Next change"
+        assert inspect(g, root, s.projects[0].repo.oid)?.body == "First change\n\nAcross two paragraphs"
+    }
+}
+
+test "confirming with a moved branch fails and rebase succeeds after review" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("yard-rebase")?
+        defer tmp.close_quiet()
+        let g = git_host()
+        let root = tmp.path()
+        test_repo(g, root)?
+        let _ = execute(g, root, ["commit", "--allow-empty", "-m", "Root"])?
+        apply(g, root, .Create, "HEAD", "topic")?
+        std.sys.write_text(tmp.join("topic")?, "topic\n")?
+        apply(g, root, .StageAll)?
+        apply(g, root, .Commit, "", "Add topic")?
+        let s = boot(g, Launch { paths: [root.clone()] }, Session {})
+        open_action(mut s, .Rebase, "refs/heads/main")
+        assert !s.draft.expected.is_empty()
+        apply(g, root, .Switch, "main")?
+        std.sys.write_text(tmp.join("readme")?, "main\n")?
+        apply(g, root, .StageAll)?
+        apply(g, root, .Commit, "", "Add readme")?
+        let parent = status(g, root)?.oid
+        apply(g, root, .Switch, "topic")?
+        assert (try perform(g, root, s.draft)).is_err()
+        assert (std.sys.Fs.exists(tmp.join("readme")?) ?? true) == false
+        refresh(mut s)
+        settle(g, mut s)
+        open_action(mut s, .Rebase, "refs/heads/main")
+        submit(mut s)
+        settle(g, mut s)
+        let r = s.projects[0].repo
+        assert r.branch == "topic" && r.operation.is_empty() && r.log.len() == 3
+        assert r.log[0].parents[0] == parent && r.log[0].subject == "Add topic"
+        assert std.sys.Fs.read_text(tmp.join("readme")?)? == "main\n"
+    }
+}

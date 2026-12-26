@@ -1,0 +1,257 @@
+namespace switchyard
+
+@derive(Copy, Eq)
+enum Page { History, Changes, Worktrees }
+
+@derive(Copy, Eq)
+enum Panel { None, Repository, Tree, Projects, Branches, TreeBranches, Branch, Commit, Form, Patch, Stashes, Help, Error }
+
+@derive(Copy, Eq)
+enum Field { Search, Summary, Description, Name, Path, Locate, Filter }
+
+struct Project {
+    repo: Snapshot = Snapshot {}
+    loaded: bool = false
+    page: Page = .History
+    filter: str = ""
+    search: str = ""
+    limit: u64 = 180
+    detail: Detail = Detail {}
+    patch: Patch = Patch {}
+    compare: str = ""
+    summary: str = ""
+    description: str = ""
+    finding: bool = false
+    diff_page: u64 = 0
+    show_all_lines: bool = false
+}
+
+struct State {
+    projects: Vec<Project> = []
+    active: u64 = 0
+    recent: Vec<str> = []
+    persist: bool = false
+    picker: bool = false
+    pick_tree: bool = false
+    custom_tree_path: bool = false
+    reveal: str = ""
+    copy: str = ""
+    pending: Option<Job> = .None
+    running: str = ""
+    ticket: u64 = 0
+    refreshing: bool = false
+    note: str = ""
+    error: str = ""
+    panel: Panel = .None
+    name: str = ""
+    path: str = ""
+    find_ref: str = ""
+    location: str = ""
+    selected_ref: u64 = 0
+    selected_oid: str = ""
+    draft: Action = Action { verb: .Create }
+    selected_tree: u64 = 0
+    smoke: bool = false
+    width: f32 = 1300.0
+    height: f32 = 814.0
+}
+
+enum Msg {
+    Tick, AutoRefresh, Refresh, Escape, CloseCurrent, Choose, ChooseParent,
+    Open(str), OpenLocation, Activate(u64), Close(u64), NextTab(bool),
+    Go(Page), TreeMenu(u64), Show(Panel), Input(Field, str), FocusSearch, ClearSearch,
+    Branch(u64), Filter(str), More, Select(str), CommitMenu(str),
+    Compare(str), ClearDetail, Step(i64), File(Change), HistoryFile(Change), PageDiff(bool),
+    Wrap, Stage(Change), Hunk(u64), Run(Verb), Start(Verb, str), Submit, Remote(str),
+    Copy(str), CopyPatch, Reveal(str), Dismiss
+}
+
+fn State.session(s: State) -> Session {
+    let paths: Vec<str> = []
+    for p in s.projects { paths.push(p.repo.root.clone()) }
+    Session { projects: paths, selected: s.active, recents: s.recent.clone() }
+}
+
+fn State.busy(s: State) -> bool { !s.running.is_empty() }
+
+fn queue(mut s: State, move j: Job) {
+    s.ticket += 1
+    j.ticket = s.ticket
+    s.refreshing = j.background
+    s.running = match j.kind {
+        .Open => "Opening repository…"
+        .Change => if j.action is .Some(a) { "${a.verb.label()}…" } else { "Updating…" }
+        .Refresh => "Refreshing…"
+        .Detail => "Loading commit…"
+        .Patch | .HistoryPatch => "Loading diff…"
+    }
+    s.pending = .Some(move j)
+}
+
+fn refresh(mut s: State, background: bool = false) {
+    if s.projects.is_empty() { return }
+    let p = s.projects[s.active]
+    let j = Job { kind: .Refresh, root: p.repo.root.clone(), filter: p.filter.clone(), limit: p.limit,
+        file: p.patch.file.clone(), want_preview: p.page == Page.Changes, background }
+    queue(mut s, move j)
+}
+
+fn activate(mut s: State, i: u64) {
+    if i >= s.projects.len() { return }
+    s.active = i
+    s.panel = .None
+    s.note = ""
+    s.persist = true
+    refresh(mut s)
+}
+
+fn close_project(mut s: State, i: u64) {
+    if i >= s.projects.len() { return }
+    let _ = s.projects.try_remove(i)
+    if s.active > i || (s.active == s.projects.len() && s.active > 0) { s.active -= 1 }
+    s.panel = .None
+    s.note = ""
+    s.persist = true
+    if !s.projects.is_empty() { refresh(mut s) }
+}
+
+fn State.has_tab(s: State, path: str) -> bool {
+    for p in s.projects { if p.repo.root == path { return true } }
+    false
+}
+
+fn open_project(mut s: State, root: str) {
+    if root.is_empty() { return }
+    for i in 0..s.projects.len() {
+        if s.projects[i].repo.root == root { activate(mut s, i); return }
+    }
+    s.panel = .None
+    queue(mut s, Job { kind: .Open, root: root.clone() })
+}
+
+fn install_project(mut s: State, move repo: Snapshot) {
+    let root = repo.root.clone()
+    recent(mut s.recent, root)
+    s.persist = true
+    s.panel = .None
+    s.note = ""
+    for i in 0..s.projects.len() {
+        if s.projects[i].repo.root == root {
+            s.active = i
+            s.projects[i].repo = move repo
+            s.projects[i].loaded = true
+            s.projects[i].filter = ""
+            return
+        }
+    }
+    s.active = s.projects.len()
+    s.projects.push(Project { repo, loaded: true })
+}
+
+fn report(mut s: State, message: str) {
+    s.error = message.clone()
+    s.panel = .Error
+}
+
+fn finish(mut s: State, move result: Answer) {
+    if result.job.ticket != s.ticket { return }
+    s.running = ""
+    s.refreshing = false
+    let job = result.job
+    if job.kind == JobType.Open {
+        if move result.snapshot is .Some(repo) { install_project(mut s, move repo) }
+        if !result.problem.is_empty() { report(mut s, result.problem) }
+        return
+    }
+    if s.projects.is_empty() || job.root != s.projects[s.active].repo.root { return }
+    let i = s.active
+    if move result.snapshot is .Some(repo) {
+        s.projects[i].filter = repo.history_ref.clone()
+        s.projects[i].repo = move repo
+        s.projects[i].loaded = true
+        s.projects[i].limit = job.limit
+        if job.want_preview && result.patch.is_none() { s.projects[i].patch = Patch {} }
+    }
+    if move result.detail is .Some(info) { s.projects[i].detail = move info }
+    if move result.patch is .Some(diff) {
+        if job.kind == JobType.HistoryPatch {
+            s.panel = .Patch
+        }
+        if s.projects[i].patch.file != diff.file { s.projects[i].diff_page = 0 }
+        s.projects[i].patch = move diff
+    }
+    if result.succeeded && job.action is .Some(a) {
+        if a.verb == Verb.Commit && s.projects[i].commit_message() == a.value {
+            s.projects[i].summary = ""
+            s.projects[i].description = ""
+        }
+        if a.verb == Verb.RemoveTree {
+            for k in 0..s.projects.len() {
+                if s.projects[k].repo.root == a.target {
+                    let _ = s.projects.try_remove(k)
+                    if k < s.active { s.active -= 1 }
+                    s.persist = true
+                    break
+                }
+            }
+        }
+        s.note = result.notice.clone()
+    }
+    if !result.problem.is_empty() {
+        if job.background { s.note = "Automatic refresh failed. Refresh to retry." }
+        else { report(mut s, result.problem) }
+    }
+}
+
+fn edit(mut s: State, f: Field, move value: str) {
+    match f {
+        .Name => {
+            if s.draft.verb == Verb.NewTree && !s.custom_tree_path && !s.projects.is_empty() {
+                let root = s.projects[s.active].repo.root
+                let base = std.path.parent(s.path) ?? root.clone()
+                let name = value.trim().replace("/", "-")
+                let suffix = if name.is_empty() { "worktree" } else { name.clone() }
+                s.path = std.path.join(base, "${filename(root)}-$suffix")
+            }
+            s.name = move value
+        }
+        .Path => { s.path = move value; s.custom_tree_path = true }
+        .Locate => s.location = move value
+        .Filter => s.find_ref = move value
+        .Search | .Summary | .Description => {
+            if s.projects.is_empty() { return }
+            if f == Field.Search { s.projects[s.active].search = move value }
+            else if f == Field.Summary { s.projects[s.active].summary = move value }
+            else { s.projects[s.active].description = move value }
+        }
+    }
+}
+
+fn select_commit(mut s: State, oid: str) {
+    let p = s.projects[s.active]
+    let base = if p.compare == oid { "" } else { p.compare.clone() }
+    let job = Job { kind: .Detail, root: p.repo.root.clone(), oid: oid.clone(), base }
+    s.panel = .None
+    s.projects[s.active].page = .History
+    queue(mut s, move job)
+}
+
+fn step_commit(mut s: State, delta: i64) {
+    let p = s.projects[s.active]
+    if p.page != Page.History || p.repo.log.is_empty() { return }
+    let search = std.text.lower(p.search.trim())
+    let next: i64 = if delta > 0 { -1 } else { p.repo.log.len().to_i64() }
+    for i in 0..p.repo.log.len() {
+        if p.repo.log[i].oid == p.detail.oid { next = i.to_i64(); break }
+    }
+    loop {
+        next += delta
+        if next < 0 || next >= p.repo.log.len().to_i64() { break }
+        let c = p.repo.log[next.to_u64()]
+        if matches(p.repo, c, search) {
+            let oid = c.oid.clone()
+            select_commit(mut s, oid)
+            return
+        }
+    }
+}

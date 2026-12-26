@@ -1,0 +1,179 @@
+namespace switchyard
+
+const ROW: f32 = 39.0
+
+fn lane_ink(index: u64) -> u32 {
+    match index % 7 {
+        0 => ACCENT
+        1 => LILAC
+        2 => BLUE
+        3 => GOLD
+        4 => 0xf590b7
+        5 => TEAL
+        _ => 0xc3df84
+    }
+}
+
+fn rail_x(n: u64, gap: f32) -> f32 { 12.0 + n.to_f32() * gap }
+
+priv fn paint_node(commit: Commit, lanes: u64, width: f32, head: bool, filtered: bool, mut c: ui.canvas.Ctx) {
+    let y = ROW * 0.5
+    let gap = std.num.min(19.0, (width - 32.0) / std.num.max(1u64, lanes - 1).to_f32())
+    let x = rail_x(commit.lane, gap)
+    let ink = lane_ink(commit.color)
+    if filtered || gap < 3.0 {
+        // No misleading joins across skipped commits or a lane density beyond the viewport.
+        dot(mut c, 12.0, y, 4.25, ink)
+        return
+    }
+    if commit.incoming { c.line(pt(x, 0.0), pt(x, y), pen(ink, 2.1)) }
+    for e in commit.edges {
+        let x0 = rail_x(e.from_lane, gap)
+        let x1 = rail_x(e.to_lane, gap)
+        let style = pen(lane_ink(e.color), 2.1)
+        if e.from_lane == e.to_lane {
+            let start = if e.from_lane == commit.lane { y } else { 0.0 }
+            c.line(pt(x0, start), pt(x1, ROW), style)
+        } else {
+            c.cubic_bezier(pt(x0, y), pt(x0, y + 10.0), pt(x1, ROW - 10.0), pt(x1, ROW), style)
+        }
+    }
+    if head { c.arc(pt(x, y), 8.0, 0.0, 6.283185, pen(ink, 1.3)) }
+    dot(mut c, x, y, if head { 5.4 } else { 4.6 }, ink)
+    if commit.parents.len() > 1 { dot(mut c, x, y, 2.1, BG) }
+}
+
+@derive(Copy)
+struct Columns {
+    graph: f32
+    subject: f32
+    author: f32
+    date: f32
+    hash: f32
+}
+
+fn columns(width: f32, lanes: u64, searching: bool) -> Columns {
+    let graph = if searching { 45.0 } else { std.num.clamp(lanes.to_f32() * 19.0 + 28.0, 60.0, std.num.min(180.0, width * 0.225)) }
+    let author = if width >= 795.0 { std.num.clamp(width * 0.15, 125.0, 180.0) } else { 0.0 }
+    let date = if width >= 680.0 { 114.0 } else { 0.0 }
+    let hash = 76.0
+    Columns { graph, author, date, hash, subject: width - graph - author - date - hash - 65.0 }
+}
+
+fn cell(mut v: ui.View<Msg>, key: str, value: str, w: f32, ink: u32, size: f32, face: u8) {
+    if w <= 0.0 { return }
+    let text = fit(mut v, value, w - 8.0, size, face)
+    v.text_box(key, text, .Fixed(w), .Hug, font_style(mut v, ink, size, face))
+}
+
+/// Lead with the subject so every message starts at the same horizontal position.
+/// Keep one identifying label here. The inspector lists every ref at this commit.
+fn commit_label(r: Snapshot, c: Commit, width: f32, mut v: ui.View<Msg>) {
+    let detached = c.oid == r.oid && r.branch.is_empty()
+    let selected = c.labels.get_cloned(0) ?? r.refs.len()
+    let show = (detached || selected < r.refs.len()) && width > 248.0
+    let room = std.num.min(160.0, width * 0.34)
+    let name = if !show { "" } else if detached { "HEAD" }
+        else { fit(mut v, r.refs[selected].name, room - 30.0, 11.0, ui.FACE_SEMIBOLD) }
+    let used = if show { v.measure_text(name, ui.Font.sized(11.0, ui.FACE_SEMIBOLD)) + 41.0 } else { 0.0 }
+    let subject = if c.subject.is_empty() { "(No subject)" } else { c.subject.clone() }
+    bounded(mut v, "subject", subject, width - used - 16.0, if c.parents.len() > 1 { SOFT } else { TEXT }, 14.0,
+        if c.oid == r.oid { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
+    if !show { return }
+    if detached { badge(mut v, "detached", name, ACCENT); return }
+    let ref = r.refs[selected]
+    let current = ref.kind == RefKind.Local && ref.name == r.branch
+    badge(mut v, "label", name, if current { ACCENT } else { ref_ink(ref.kind) }, ref_symbol(ref.kind))
+    v.on_click(.Branch(selected))
+}
+
+fn commit_row(p: Project, index: u64, col: Columns, filtered: bool, mut v: ui.View<Msg>) {
+    let r = p.repo
+    let c = r.log[index]
+    let active = c.oid == p.detail.oid || c.oid == p.compare
+    let head = c.oid == r.oid
+    v.row_at("commit", index, ui.Box { h: .Fixed(ROW), align: .Center, pad: ui.Insets { left: 21.0, right: 14.0 },
+            style: hot(mut v, active, 0.0) }) { mut v =>
+        v.on_click(.Select(c.oid.clone()))
+        v.canvas("lane", ui.Size { w: col.graph, h: ROW }) { mut ctx, _ =>
+            paint_node(c, r.lanes, col.graph, head, filtered, mut ctx)
+        }
+        v.row("desc", ui.Box { w: .Fixed(col.subject), h: .Fill, gap: 7.0, align: .Center }) { mut v =>
+            commit_label(r, c, col.subject, mut v)
+        }
+        cell(mut v, "author", c.author, col.author, SOFT, 12.5, ui.FACE_REGULAR)
+        cell(mut v, "date", c.date, col.date, MUTED, 12.0, ui.FACE_REGULAR)
+        cell(mut v, "id", short_id(c.oid), col.hash, MUTED, 12.0, ui.FACE_MONO)
+        if v.hover_within(v.scope_id()) {
+            glyph_button(mut v, "more", "ellipsis", "…", .CommitMenu(c.oid.clone()), SOFT, 27.0)
+        }
+    }
+}
+
+fn scope_label(filter: str) -> str {
+    if filter.is_empty() { return "All branches" }
+    for prefix in ["refs/heads/", "refs/remotes/", "refs/tags/"] {
+        if filter.starts_with(prefix) { return filter.strip_prefix(prefix) ?? filter.clone() }
+    }
+    filter.clone()
+}
+
+fn history_tools(p: Project, mut v: ui.View<Msg>) {
+    v.row("tools", ui.Box { w: .Hug, gap: 9.0, align: .Center }) { mut v =>
+        if !p.filter.is_empty() {
+            let scope = fit(mut v, scope_label(p.filter), 116.0, 12.5, ui.FACE_MEDIUM)
+            let reset = if std.os.target() is .Windows { "×  $scope" } else { scope.clone() }
+            button(mut v, "reset", reset, .Filter(""), .Quiet, "xmark", 28.0)
+            v.describe(0, "Clear branch or tag filter")
+        }
+        if p.finding {
+            v.row("find", ui.Box { w: .Fixed(std.num.clamp(v.width() * 0.25, 223.0, 332.0)), align: .Center, gap: 4.0 }) { mut v =>
+                text_input(mut v, "query", "Find commits", p.search, .Search, 31.0)
+                glyph_button(mut v, "clear", "xmark", "×", .ClearSearch, MUTED, 26.0)
+            }
+        } else {
+            glyph_button(mut v, "search", "magnifyingglass", "⌕", .FocusSearch, SOFT, 31.0)
+            button(mut v, "new", "New branch", .Start(.Create, "HEAD"), .Plain, "plus")
+        }
+    }
+}
+
+fn history(p: Project, width: f32, mut v: ui.View<Msg>) {
+    let detail_w: f32 = if p.detail.oid.is_empty() { 0.0 } else if width < 905.0 { 306.0 } else { 348.0 }
+    let needle = std.text.lower(p.search.trim())
+    let col = columns(width - detail_w, p.repo.lanes, !needle.is_empty())
+    v.col("history", ui.Box { h: .Fill }) { mut v =>
+        if !p.compare.is_empty() {
+            v.row("comparison", ui.Box { h: .Fixed(36.0), align: .Center, pad: ui.Insets.xy(21.0, 0.0),
+                    style: surface(mut v, SIDEBAR) }) { mut v =>
+                label(mut v, "prompt", "Select a commit to compare with ${short_id(p.compare)}", LILAC, 12.5)
+                v.space()
+                button(mut v, "reset", "End comparison", .ClearDetail, .Quiet, "xmark", 26.0)
+            }
+        }
+        v.row("split", ui.Box { h: .Fill }) { mut v =>
+            v.col("commits", ui.Box { h: .Fill }) { mut v =>
+                v.scroll("graph-${p.repo.root}-${p.filter}-$needle", ui.Box { h: .Fill, pad: ui.Insets.xy(0.0, 7.0) }) { mut v =>
+                    let seen: u64 = 0
+                    for i in 0..p.repo.log.len() {
+                        if !matches(p.repo, p.repo.log[i], needle) { continue }
+                        commit_row(p, i, col, !needle.is_empty(), mut v)
+                        seen += 1
+                    }
+                    if seen == 0 {
+                        v.col("empty", ui.Box { pad: ui.Insets.all(22.0), gap: 10.0 }) { mut v =>
+                            label(mut v, "message", if needle.is_empty() { "No commits yet" } else { "No matches in loaded history" }, SOFT, 14.0)
+                            if needle.is_empty() { button(mut v, "changes", "Review changes", .Go(.Changes), .Plain) }
+                        }
+                    }
+                    if p.repo.more {
+                        v.row("load", ui.Box { h: .Fixed(52.0), align: .Center, justify: .Center }) { mut v =>
+                            button(mut v, "more", "Load older commits", .More, .Plain, "arrow.down", 29.0)
+                        }
+                    }
+                }
+            }
+            if detail_w > 0.0 { inspector(p, detail_w, mut v) }
+        }
+    }
+}

@@ -1,0 +1,129 @@
+namespace switchyard
+
+@derive(Copy, Eq)
+struct Edge { from_lane: u64, to_lane: u64, color: u64 }
+
+struct Commit {
+    oid: str
+    parents: Vec<str> = []
+    author: str = ""
+    date: str = ""
+    subject: str = ""
+    labels: Vec<u64> = []
+    lane: u64 = 0
+    color: u64 = 0
+    incoming: bool = false
+    edges: Vec<Edge> = []
+}
+
+struct Rail { target: str = "", color: u64 = 0 }
+
+fn lane_for(rails: Vec<Rail>, oid: str) -> u64 {
+    for i in 0..rails.len() { if rails[i].target == oid { return i } }
+    rails.len()
+}
+
+fn reserve(mut rails: Vec<Rail>, oid: str, color: u64) -> u64 {
+    let n = lane_for(rails, "")
+    let rail = Rail { target: oid.clone(), color }
+    if n == rails.len() { rails.push(move rail) } else { rails[n] = move rail }
+    n
+}
+
+/// Each open lane has one expected ancestor. Keep unrelated lines straight, continue
+/// the first parent in the node's lane, and bend joins to an already-open ancestor.
+fn connect(mut commits: Vec<Commit>) -> u64 {
+    let rails: Vec<Rail> = []
+    let paint: u64 = 0
+    for commit in mut commits {
+        let lane = lane_for(rails, commit.oid)
+        let incoming = lane < rails.len()
+        if !incoming {
+            lane = reserve(mut rails, commit.oid, paint)
+            paint += 1
+        }
+        let color = rails[lane].color
+        commit.lane = lane
+        commit.color = color
+        commit.incoming = incoming
+        let edges: Vec<Edge> = []
+        for j in 0..rails.len() {
+            if j != lane && !rails[j].target.is_empty() {
+                edges.push(Edge { from_lane: j, to_lane: j, color: rails[j].color })
+            }
+        }
+        rails[lane] = Rail {}
+        for j in 0..commit.parents.len() {
+            let parent = commit.parents[j]
+            if parent.is_empty() { continue }
+            let to = lane_for(rails, parent)
+            if to == rails.len() {
+                if j == 0 {
+                    to = lane
+                    rails[lane] = Rail { target: parent.clone(), color }
+                } else {
+                    to = reserve(mut rails, parent, paint)
+                    paint += 1
+                }
+            }
+            edges.push(Edge { from_lane: lane, to_lane: to, color: rails[to].color })
+        }
+        commit.edges = move edges
+    }
+    std.num.max(1u64, rails.len())
+}
+
+fn parse_log(raw: str, limit: u64) -> Vec<Commit> {
+    let fields = raw.split("\0")
+    let rows: Vec<Commit> = []
+    let i: u64 = 0
+    while i + 4 < fields.len() && rows.len() <= limit {
+        if fields[i].is_empty() { break }
+        let parents: Vec<str> = []
+        if !fields[i + 1].is_empty() { parents = fields[i + 1].split(" ") }
+        rows.push(Commit {
+            oid: fields[i].clone(), parents, author: fields[i + 2].clone(),
+            date: fields[i + 3].clone(), subject: fields[i + 4].clone()
+        })
+        i += 5
+    }
+    rows
+}
+
+fn load_history(g: Git, mut r: Snapshot, scope_ref: str, limit: u64)
+        needs { std.sys.Process } fails { Problem } {
+    let args: Vec<str> = ["log", "--topo-order", "-z", "--max-count=${limit + 1}",
+        "--format=%H%x00%P%x00%an%x00%as%x00%s"]
+    if scope_ref.is_empty() {
+        args.push("--branches")
+        args.push("--remotes")
+        args.push("--tags")
+        if !r.oid.is_empty() { args.push("HEAD") }
+    } else {
+        args.push("--end-of-options")
+        args.push(scope_ref.clone())
+    }
+    args.push("--")
+    let raw = execute(g, r.root, args, .Display)?
+    r.log = parse_log(raw, limit)
+    r.more = r.log.len() > limit
+    if r.more { let _ = r.log.try_pop() }
+    let positions: Map<str, u64> = Map.new()
+    for i in 0..r.log.len() { positions.insert(r.log[i].oid.clone(), i) }
+    // The description column may fit only one badge. Reserve it for the
+    // current branch before other names pointing to the same object.
+    for current in [true, false] {
+        for i in 0..r.refs.len() {
+            if (r.refs[i].kind == RefKind.Local && r.refs[i].name == r.branch) != current { continue }
+            if positions.lookup(r.refs[i].oid) is .Some(row) { r.log[row].labels.push(i) }
+        }
+    }
+    r.lanes = connect(mut r.log)
+}
+
+fn matches(r: Snapshot, c: Commit, needle: str) -> bool {
+    if needle.is_empty() || c.oid.contains(needle) || c.date.contains(needle)
+        || std.text.lower(c.subject).contains(needle) || std.text.lower(c.author).contains(needle) { return true }
+    for i in c.labels { if std.text.lower(r.refs[i].name).contains(needle) { return true } }
+    false
+}

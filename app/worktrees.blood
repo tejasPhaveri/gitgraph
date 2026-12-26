@@ -1,0 +1,87 @@
+namespace switchyard
+
+fn tree_name(t: Tree) -> str {
+    if t.bare { "Bare repository" } else if t.branch.is_empty() { "Detached HEAD" } else { t.branch.clone() }
+}
+
+priv fn tree_row(s: State, index: u64, width: f32, mut v: ui.View<Msg>) {
+    let r = s.projects[s.active].repo
+    let t = r.trees[index]
+    let current = t.path == r.root
+    let ink = if current { ACCENT } else if t.missing { RED } else { MUTED }
+    v.col_ix(index, ui.Box { pad: ui.Insets.xy(22.0, 17.0) }) { mut v =>
+        v.row("header", ui.Box { gap: 13.0, align: .Center }) { mut v =>
+            icon(mut v, "branch", "arrow.triangle.branch", "⑂", ink, 21.0, 16.0)
+            v.col("identity", ui.Box { gap: 6.0 }) { mut v =>
+                v.row("name", ui.Box { gap: 9.0, align: .Center }) { mut v =>
+                    bounded(mut v, "branch", tree_name(t), width - 460.0, TEXT, 14.5, ui.FACE_SEMIBOLD)
+                    if t.locked { icon(mut v, "locked", "lock", "L", GOLD, 16.0, 12.0) }
+                    if t.missing { label(mut v, "missing", "Missing", RED, 12.0) }
+                }
+                bounded(mut v, "path", path_label(mut v, t.path, width - 360.0), width - 320.0, MUTED, 12.0)
+            }
+            if !t.oid.is_empty() { mono(mut v, "id", short_id(t.oid), MUTED, 12.0) }
+            v.row("state", ui.Box { w: .Fixed(96.0), align: .Center, justify: .Center }) { mut v =>
+                if current { label(mut v, "current", "Current", ACCENT, 12.5, ui.FACE_MEDIUM) }
+                else if !t.missing && !t.bare {
+                    button(mut v, "open", if s.has_tab(t.path) { "Switch tab" } else { "Open tab" }, .Open(t.path.clone()), .Quiet)
+                }
+            }
+            glyph_button(mut v, "more", "ellipsis", "…", .TreeMenu(index))
+        }
+    }
+    hline(mut v, "rule-$index")
+}
+
+fn tree_panel(s: State, p: Project, mut v: ui.View<Msg>) {
+    let i = s.selected_tree
+    if i >= p.repo.trees.len() { panel_title(mut v, "Worktree unavailable", "folder"); return }
+    let t = p.repo.trees[i]
+    panel_title(mut v, tree_name(t), "arrow.triangle.branch")
+    v.col("items", ui.Box { pad: ui.Insets.all(13.0), gap: 5.0 }) { mut v =>
+        v.col("folder", ui.Box { pad: ui.Insets.xy(9.0, 7.0), gap: 5.0 }) { mut v =>
+            label(mut v, "type", if i == 0 { "Primary worktree" } else { "Linked worktree" }, SOFT, 12.5, ui.FACE_MEDIUM)
+            paragraph(mut v, "path", t.path, MUTED, 12.0)
+        }
+        hline(mut v, "path-rule")
+        menu_item(mut v, "copy", "Copy path", "doc.on.doc", .Copy(t.path.clone()))
+        if !t.missing {
+            menu_item(mut v, "reveal", reveal_title(), "folder", .Reveal(t.path.clone()))
+            if i != 0 {
+                menu_item(mut v, "lock", if t.locked { "Unlock…" } else { "Lock…" }, if t.locked { "lock.open" } else { "lock" },
+                    .Start(if t.locked { Verb.UnlockTree } else { Verb.LockTree }, t.path.clone()))
+                if !t.locked && t.path != p.repo.root {
+                    hline(mut v, "remove-rule")
+                    menu_item(mut v, "remove", "Remove worktree…", "trash", .Start(.RemoveTree, t.path.clone()), RED)
+                }
+            }
+        }
+    }
+}
+
+fn worktrees(s: State, width: f32, mut v: ui.View<Msg>) {
+    let r = s.projects[s.active].repo
+    v.col("trees", ui.Box { h: .Fill }) { mut v =>
+        v.scroll("worktrees", ui.Box { h: .Fill }) { mut v =>
+            for i in 0..r.trees.len() { tree_row(s, i, width, mut v) }
+            if r.oid.is_empty() {
+                v.col("note", ui.Box { pad: ui.Insets.all(20.0) }) { mut v =>
+                    paragraph(mut v, "message", "Create a first commit before adding a linked worktree.", MUTED)
+                }
+            }
+        }
+    }
+}
+
+fn operation_bar(r: Snapshot, mut v: ui.View<Msg>) {
+    if r.operation.is_empty() { return }
+    v.row("operation", ui.Box { h: .Fixed(43.0), gap: 8.0, align: .Center, style: surface(mut v, 0x362e25),
+            pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+        icon(mut v, "warning", "exclamationmark.triangle", "!", GOLD)
+        label(mut v, "text", "${r.operation} in progress", GOLD, 13.0, ui.FACE_SEMIBOLD)
+        v.space()
+        button(mut v, "changes", "Review files", .Go(.Changes), .Quiet, "", 27.0)
+        button(mut v, "abort", "Abort…", .Start(.AbortOp, r.operation.clone()), .Plain, "", 27.0)
+        button(mut v, "continue", "Continue…", .Start(.ContinueOp, r.operation.clone()), .Plain, "", 27.0)
+    }
+}

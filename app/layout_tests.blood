@@ -1,0 +1,69 @@
+namespace switchyard
+
+fn audit_controls(w: ui.Scene<Msg>, view: str) fails { Problem } {
+    let found = ui.lint_layout(w, ui.LayoutLintConfig { check_text_below_6pt: true })
+    for f in found {
+        match f.rule {
+            .ZeroSizeInteractive | .DuplicateSiblingKey | .CanvasOverflow | .TextBelow6pt |
+            .SiblingOverlap | .ContentOverflow | .TinyHitTarget => {
+                fail Problem { message: "$view ${f.rule.slug()} ${f.detail} ${f.rect.x} ${f.rect.y} ${f.rect.w} ${f.rect.h}" }
+            }
+            _ => {}
+        }
+    }
+}
+
+test "core controls have usable layout at the minimum window size" {
+    let w = ui.Scene.open<Msg>(4096, 940.0, 590.0)
+    w.prefer(.Instant)
+    let s = State {}
+    present(mut w, s)
+    audit_controls(w, "welcome")?
+    let oid = "1234567890123456789012345678901234567890"
+    let name = "topic/this-is-an-unusually-long-branch-name-to-exercise-the-available-width"
+    let path = "/home/project names/source/my-really-long-repository-name"
+    let r = parse_status("1 .M N... 100644 100644 100644 a b a-very-long-filename-with-🚧-and-spaces-in-it.md\0")?
+    r.root = path.clone()
+    r.branch = name.clone()
+    r.upstream = "origin/$name"
+    r.oid = oid.clone()
+    r.remotes.push("origin")
+    r.ahead = 125
+    r.behind = 42
+    r.refs.push(Ref { name: name.clone(), full: "refs/heads/$name", oid: oid.clone(), kind: .Local })
+    r.refs.push(Ref { name: "docs", full: "refs/heads/docs", oid: oid.clone(), kind: .Local })
+    r.log.push(Commit { oid: oid.clone(), subject: name.clone(), labels: [0, 1], author: "Long author name", date: "2026-02-03" })
+    r.trees.push(Tree { path: path.clone(), branch: name.clone(), oid: oid.clone() })
+    r.trees.push(Tree { path: "$path-docs", branch: name.clone(), oid: oid.clone() })
+    let patch = parse_patch(r.changes[0], "diff --git a/a b/a\nindex 123..456 100644\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-old\n+new\n")
+    s.projects.push(Project { repo: r, loaded: true, patch })
+    s.projects.push(Project { repo: Snapshot { root: "/home/another-repo" } })
+    s.projects.push(Project { repo: Snapshot { root: "/home/docs" } })
+    present(mut w, s)
+    audit_controls(w, "history")?
+    s.projects[0].detail = Detail { oid: oid.clone(), body: "Preview", date: "2026-02-03" }
+    present(mut w, s)
+    audit_controls(w, "inspector")?
+    s.projects[0].finding = true
+    s.projects[0].filter = "refs/heads/$name"
+    s.projects[0].compare = oid.clone()
+    present(mut w, s)
+    audit_controls(w, "search")?
+    s.projects[0].page = .Changes
+    present(mut w, s)
+    audit_controls(w, "changes")?
+    s.projects[0].page = .Worktrees
+    present(mut w, s)
+    audit_controls(w, "trees")?
+    s.selected_oid = oid.clone()
+    s.selected_ref = 1
+    let panels = [Panel.Repository, .Tree, .Branch, .Branches, .TreeBranches, .Projects, .Commit, .Error, .Help]
+    for i in 0..panels.len() {
+        s.panel = panels[i]
+        present(mut w, s)
+        audit_controls(w, "panel-$i")?
+    }
+    open_action(mut s, .NewTree, "HEAD")
+    present(mut w, s)
+    audit_controls(w, "add")?
+}

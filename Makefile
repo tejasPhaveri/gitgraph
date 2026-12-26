@@ -1,7 +1,10 @@
 SHELL := /bin/sh
-.PHONY: mac test run icon sample verify windows-check source
+ARCH ?= amd64
+.PHONY: mac ubuntu test run icon sample verify windows-check source
 mac:
 	./scripts/build-mac.sh
+ubuntu:
+	docker build --platform=linux/$(ARCH) --file scripts/ubuntu.Dockerfile --output type=local,dest=dist .
 test:
 	./scripts/blood pkg fetch
 	./scripts/blood check
@@ -13,6 +16,7 @@ icon:
 	mkdir -p .build/packaging/DAL-gitgraph.iconset
 	swift scripts/icon.swift .build/packaging/DAL-gitgraph.iconset
 	iconutil -c icns .build/packaging/DAL-gitgraph.iconset -o assets/DAL-gitgraph.icns
+	cp .build/packaging/DAL-gitgraph.iconset/icon_256x256.png assets/DAL-gitgraph.png
 sample:
 	./scripts/sample.sh
 verify:

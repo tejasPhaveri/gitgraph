@@ -1,0 +1,50 @@
+namespace dal_gitgraph
+
+test "Linux settings honor absolute XDG locations and skip untrusted relative paths" {
+    assert linux_settings_base("/srv/config", "/home/a") == "/srv/config"
+    assert linux_settings_base("relative", "/home/a") == std.path.join("/home/a", ".config")
+    assert linux_settings_base("", "/home/a") == std.path.join("/home/a", ".config")
+    assert linux_settings_base("", "").is_empty()
+    assert linux_settings_base("./repo", "relative").is_empty()
+}
+
+test "Linux folder selection preserves spaces and treats cancellation separately" {
+    assert linux_selection(0, "/home/projects/notes ü \n") == FolderResult.Chosen("/home/projects/notes ü ")
+    assert linux_selection(0, "/mnt/c/example\n\n") == FolderResult.Chosen("/mnt/c/example\n")
+    assert linux_selection(1, "") == FolderResult.Cancelled
+    assert linux_selection(127, "") == FolderResult.Unavailable
+    assert linux_selection(0, "relative path\n") == FolderResult.Unavailable
+    assert linux_selection(0, "") == FolderResult.Unavailable
+}
+
+test "folder picker can change a parent before naming a worktree and keeps the form on cancellation" {
+    let s = State {}
+    s.projects.push(Project { loaded: true, repo: Snapshot { root: "/home/dev/atlas" } })
+    open_action(mut s, .NewTree, "HEAD")
+    accept_folder(mut s, true, .Chosen("/tmp/working trees"))
+    edit(mut s, .Name, "fix/labels")
+    let path = std.path.join("/tmp/working trees", "atlas-fix-labels")
+    assert s.panel == Panel.Form && s.path == path
+    accept_folder(mut s, true, .Cancelled)
+    assert s.path == path && s.panel == Panel.Form
+    accept_folder(mut s, true, .Unavailable)
+    assert s.path == path && s.panel == Panel.Form && !s.note.is_empty()
+    accept_folder(mut s, false, .Unavailable)
+    assert s.panel == Panel.Projects
+}
+
+test "headless capture ignores synthetic controls without disabling ordinary launches" {
+    provide { std.sys.Host } {
+        let opts = launch_options(["--headless-render", "/tmp/screen.png", "--frames", "1"])
+        assert opts.clean && opts.render_only
+        assert !launch_options(["--no-session"]).render_only
+        let s = boot(git_host(), opts, Session {})
+        let w = ui.Scene.open<Msg>(4096, 940.0, 590.0)
+        w.prefer(.Instant)
+        present(mut w, s)
+        let actions = ui.key("root").child("workspace").child("welcome").child("actions")
+        click(mut w, mut s, actions.child("path"))
+        click(mut w, mut s, actions.child("open"))
+        assert s.panel == Panel.None && !s.picker && !s.busy()
+    }
+}

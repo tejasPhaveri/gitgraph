@@ -111,7 +111,7 @@ fn help_panel(mut v: ui.View<Msg>) {
             v.row_ix(i, ui.Box { h: .Fixed(27.0), align: .Center }) { mut v =>
                 label(mut v, "action", meanings[i], SOFT)
                 v.space()
-                let key = if std.os.target() is .Windows {
+                let key = if !(std.os.target() is .MacOs) {
                     keys[i].replace("⌘", "Ctrl").replace("⇧", "Shift").replace("Return", "Enter")
                 } else { keys[i].clone() }
                 label(mut v, "key", key, ACCENT, 12.5, ui.FACE_MEDIUM)

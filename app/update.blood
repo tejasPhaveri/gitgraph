@@ -101,6 +101,9 @@ fn dismiss(mut s: State) {
 }
 
 fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    // The Linux headless host synthesizes Tab, Space and typing. Screenshots
+    // should reflect the launch arguments and must not trigger Git or dialogs.
+    if s.render_only { return }
     // Text can continue to arrive during a refresh, but never route an old row's
     // action to a second tab while the worker is still using its snapshot.
     match move msg {

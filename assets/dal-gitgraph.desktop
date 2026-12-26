@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=DAL-gitgraph
+Comment=Browse Git history, manage worktrees and stage changes
+Exec=dal-gitgraph %f
+TryExec=dal-gitgraph
+Icon=dal-gitgraph
+Terminal=false
+Categories=Development;RevisionControl;
+Keywords=Git;Commit;Branch;Diff;Worktree;
+StartupWMClass=DAL-gitgraph
+StartupNotify=false

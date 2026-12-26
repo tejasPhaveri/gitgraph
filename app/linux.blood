@@ -1,0 +1,44 @@
+namespace dal_gitgraph
+
+/// Relative XDG paths depend on the launching directory. Use the Linux
+/// default instead so a repo opened by path never becomes the config root.
+fn linux_settings_base(config: str, home: str) -> str {
+    if config.starts_with("/") { return config.clone() }
+    if home.starts_with("/") { return std.path.join(home, ".config") }
+    ""
+}
+
+@derive(Eq)
+enum FolderResult { Chosen(str), Cancelled, Unavailable, Failed(str) }
+
+fn linux_selection(code: i64, output: str) -> FolderResult {
+    if code == 1 { return .Cancelled }
+    if code != 0 { return .Unavailable }
+    // Zenity writes one trailing LF. Spaces and other newlines can be part of the name.
+    let folder = output.strip_suffix("\n") ?? output.clone()
+    if !folder.starts_with("/") || folder.contains("\0") { return .Unavailable }
+    .Chosen(folder)
+}
+
+fn linux_folder_dialog(parent: bool) -> FolderResult needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/zenity")
+    cmd.args = ["--file-selection", "--directory", if parent { "--title=Choose a parent folder" }
+        else { "--title=Open a Git repository" }]
+    let result = std.sys.run_bytes(cmd, 65536) catch { std.sys.IoError { .. } => return .Unavailable }
+    if result.truncated || result.timed_out { return .Unavailable }
+    let text = std.text.from_utf8(result.stdout) catch { std.Malformed { .. } => return .Unavailable }
+    match result.status {
+        .Code { code } => linux_selection(code.to_i64(), text)
+        _ => .Unavailable
+    }
+}
+
+fn linux_reveal(folder: str) -> bool needs { std.sys.Process } {
+    if !folder.starts_with("/") { return false }
+    let cmd = std.sys.command("/usr/bin/xdg-open")
+    cmd.args = [folder.clone()]
+    cmd.timeout_ns = 8000000000
+    let out = std.sys.run_bytes(cmd, 65536) catch { std.sys.IoError { .. } => return false }
+    if out.truncated || out.timed_out { return false }
+    match out.status { .Code { code } => code == 0, _ => false }
+}

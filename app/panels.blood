@@ -3,7 +3,9 @@ namespace dal_gitgraph
 fn panel_title(mut v: ui.View<Msg>, title: str, symbol: str, ink: u32 = ACCENT) {
     v.row("header", ui.Box { gap: 10.0, align: .Center, pad: ui.Insets { left: 19.0, right: 13.0 },
             h: .Fixed(53.0) }) { mut v =>
-        icon(mut v, "image", symbol, "▸", ink, 20.0, 15.0)
+        if !(std.os.target() is .Linux) || linux_drawn_icon(symbol) {
+            icon(mut v, "image", symbol, "▸", ink, 20.0, 15.0)
+        }
         bounded(mut v, "title", title, 356.0, TEXT, 16.0, ui.FACE_SEMIBOLD)
         v.describe_heading()
         v.space()
@@ -16,7 +18,9 @@ fn menu_item(mut v: ui.View<Msg>, key: str, title: str, symbol: str, move msg: M
         rgb: u32 = TEXT, end: str = "") {
     v.row(key, ui.Box { h: .Fixed(34.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(9.0, 0.0),
             style: hot(mut v) }) { mut v =>
-        icon(mut v, "icon", symbol, "›", if rgb == TEXT { MUTED } else { rgb }, 18.0, 12.5)
+        if !(std.os.target() is .Linux) || symbol == "checkmark" || symbol == "checkmark.circle.fill" {
+            icon(mut v, "icon", symbol, "›", if rgb == TEXT { MUTED } else { rgb }, 18.0, 12.5)
+        }
         bounded(mut v, "name", title, if end.is_empty() { 375.0 } else { 260.0 }, rgb, 13.0, ui.FACE_MEDIUM)
         v.space()
         if !end.is_empty() { bounded(mut v, "hint", end, 118.0, MUTED, 11.5) }
@@ -93,11 +97,15 @@ fn repository_panel(p: Project, mut v: ui.View<Msg>) {
 }
 
 fn shortcut(key: str) -> str {
-    if std.os.target() is .Windows { "Ctrl $key" } else { "⌘$key" }
+    if std.os.target() is .MacOs { "⌘$key" } else { "Ctrl $key" }
 }
 
 fn reveal_title() -> str {
-    if std.os.target() is .Windows { "Show in Explorer" } else { "Show in Finder" }
+    match std.os.target() {
+        .Windows => "Show in Explorer"
+        .MacOs => "Show in Finder"
+        _ => "Open in file manager"
+    }
 }
 
 fn branches_panel(s: State, p: Project, mut v: ui.View<Msg>) {

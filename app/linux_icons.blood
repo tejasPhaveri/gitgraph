@@ -1,0 +1,58 @@
+namespace dal_gitgraph
+
+// Blood's Linux symbol map uses '?' for Search and a dot for unmapped names.
+// Draw the unlabeled actions with the same vector primitives as the graph.
+fn linux_drawn_icon(symbol: str) -> bool {
+    match symbol {
+        "magnifyingglass" | "doc.text.magnifyingglass" | "arrow.triangle.branch" |
+        "return" | "doc.on.doc" | "folder" | "plus" | "minus" => true
+        _ => false
+    }
+}
+
+fn draw_linux_icon(mut v: ui.View<Msg>, key: str, symbol: str, rgb: u32, size: f32) {
+    v.canvas(key, ui.Size { w: size, h: size }) { mut c, _ =>
+        let u = size / 20.0
+        let stroke = pen(rgb, std.num.max(1.25, 1.75 * u))
+        match symbol {
+            "magnifyingglass" | "doc.text.magnifyingglass" => {
+                c.arc(pt(8.5*u, 8.5*u), 5.8*u, 0.0, 6.283185, stroke)
+                c.line(pt(13.0*u, 13.0*u), pt(17.4*u, 17.4*u), stroke)
+            }
+            "arrow.triangle.branch" => {
+                c.line(pt(5.0*u, 6.0*u), pt(5.0*u, 14.0*u), stroke)
+                c.cubic_bezier(pt(5.0*u, 13.5*u), pt(5.0*u, 9.0*u), pt(15.0*u, 11.5*u), pt(15.0*u, 6.0*u), stroke)
+                c.arc(pt(5.0*u, 4.0*u), 2.0*u, 0.0, 6.283185, stroke)
+                c.arc(pt(5.0*u, 16.0*u), 2.0*u, 0.0, 6.283185, stroke)
+                c.arc(pt(15.0*u, 4.0*u), 2.0*u, 0.0, 6.283185, stroke)
+            }
+            "return" => {
+                c.line(pt(3.0*u, 5.0*u), pt(13.0*u, 5.0*u), stroke)
+                c.cubic_bezier(pt(13.0*u, 5.0*u), pt(19.0*u, 5.0*u), pt(19.0*u, 14.0*u), pt(13.0*u, 14.0*u), stroke)
+                c.line(pt(13.0*u, 14.0*u), pt(6.0*u, 14.0*u), stroke)
+                c.line(pt(9.0*u, 11.0*u), pt(6.0*u, 14.0*u), stroke)
+                c.line(pt(9.0*u, 17.0*u), pt(6.0*u, 14.0*u), stroke)
+            }
+            "doc.on.doc" => {
+                c.line(pt(3.0*u, 13.0*u), pt(3.0*u, 2.0*u), stroke)
+                c.line(pt(3.0*u, 2.0*u), pt(12.0*u, 2.0*u), stroke)
+                c.line(pt(7.0*u, 6.0*u), pt(16.5*u, 6.0*u), stroke)
+                c.line(pt(7.0*u, 6.0*u), pt(7.0*u, 18.0*u), stroke)
+                c.line(pt(7.0*u, 18.0*u), pt(16.5*u, 18.0*u), stroke)
+                c.line(pt(16.5*u, 18.0*u), pt(16.5*u, 6.0*u), stroke)
+            }
+            "folder" => {
+                c.line(pt(2.0*u, 4.0*u), pt(8.0*u, 4.0*u), stroke)
+                c.line(pt(8.0*u, 4.0*u), pt(10.0*u, 6.5*u), stroke)
+                c.line(pt(10.0*u, 6.5*u), pt(18.0*u, 6.5*u), stroke)
+                c.line(pt(18.0*u, 6.5*u), pt(18.0*u, 16.5*u), stroke)
+                c.line(pt(18.0*u, 16.5*u), pt(2.0*u, 16.5*u), stroke)
+                c.line(pt(2.0*u, 16.5*u), pt(2.0*u, 4.0*u), stroke)
+            }
+            _ => {
+                c.line(pt(4.0*u, 10.0*u), pt(16.0*u, 10.0*u), stroke)
+                if symbol == "plus" { c.line(pt(10.0*u, 4.0*u), pt(10.0*u, 16.0*u), stroke) }
+            }
+        }
+    }
+}

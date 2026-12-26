@@ -10,6 +10,8 @@ struct Session {
 fn settings_base() -> str needs { std.sys.Env } {
     if std.os.target() is .Windows {
         std.sys.Env.var("LOCALAPPDATA") ?? ""
+    } else if std.os.target() is .Linux {
+        linux_settings_base(std.sys.Env.var("XDG_CONFIG_HOME") ?? "", std.sys.Env.var("HOME") ?? "")
     } else {
         let home = std.sys.Env.var("HOME") ?? ""
         if home.is_empty() { return "" }

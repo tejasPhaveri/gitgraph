@@ -11,6 +11,7 @@ struct Launch {
     width: f32 = 1300.0
     height: f32 = 814.0
     scripted: bool = false
+    render_only: bool = false
     smoke: bool = false
 }
 
@@ -23,7 +24,8 @@ fn launch_options(args: Vec<str>) -> Launch {
         i += 1
         match arg {
             "--repo" => { opts.paths.push(value.clone()); i += 1 }
-            "--headless-render" | "--frames" => { opts.scripted = true; opts.clean = true; i += 1 }
+            "--headless-render" => { opts.render_only = true; opts.scripted = true; opts.clean = true; i += 1 }
+            "--frames" => { opts.scripted = true; opts.clean = true; i += 1 }
             "--no-session" => opts.clean = true
             "--smoke-window" => { opts.smoke = true; opts.clean = true }
             "--changes" => opts.view = .Changes
@@ -39,7 +41,7 @@ fn launch_options(args: Vec<str>) -> Launch {
 }
 
 fn boot(g: Git, opts: Launch, session: Session) -> State needs { std.sys.Fs, std.sys.Process } {
-    let s = State { recent: session.recents.clone(), width: opts.width, height: opts.height, smoke: opts.smoke }
+    let s = State { recent: session.recents.clone(), width: opts.width, height: opts.height, smoke: opts.smoke, render_only: opts.render_only }
     for root in session.projects {
         if !root.is_empty() && (std.sys.Fs.exists(root) ?? false) {
             s.projects.push(Project { repo: Snapshot { root: root.clone() } })
@@ -102,26 +104,44 @@ fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     }
 }
 
+fn choose_folder(parent: bool) -> FolderResult needs { ui.desktop.Host, std.sys.Process } {
+    if std.os.target() is .Linux { return linux_folder_dialog(parent) }
+    let picker = ui.desktop.OpenFileOptions {
+        title: .Some(if parent { "Choose a parent folder" } else { "Open a Git repository" }),
+        prompt: .Some(if parent { "Choose" } else { "Open" }),
+        can_choose_files: false, can_choose_directories: true
+    }
+    let selected = ui.desktop.open_files(picker) catch {
+        ui.desktop.Error.Unsupported => return .Unavailable
+        ui.desktop.Error.Failed { .. } | ui.desktop.Error.InvalidInput { .. } | ui.desktop.Error.InvalidUrl { .. } =>
+            return .Failed("The folder picker could not open. Enter a path directly.")
+    }
+    if selected is .Some(paths) && !paths.is_empty() { return .Chosen(paths[0].clone()) }
+    .Cancelled
+}
+
+fn accept_folder(mut s: State, parent: bool, move result: FolderResult) {
+    match move result {
+        .Chosen(folder) => if parent {
+            let child = filename(s.path)
+            s.path = std.path.join(folder, if child.is_empty() { "worktree" } else { child.clone() })
+        } else { open_project(mut s, folder) }
+        .Cancelled => {}
+        .Failed(message) => report(mut s, message)
+        .Unavailable => {
+            if parent { s.note = "Enter the worktree folder directly." }
+            else { s.panel = .Projects; s.location = "" }
+        }
+    }
+}
+
 fn desktop_effects(mut s: State, file: str, handle: u64)
-        needs { ui.WindowHost, ui.desktop.Host, std.sys.Fs } {
+        needs { ui.WindowHost, ui.desktop.Host, std.sys.Fs, std.sys.Process } {
     if s.picker || s.pick_tree {
         let parent = s.pick_tree
         s.picker = false
         s.pick_tree = false
-        let picker = ui.desktop.OpenFileOptions {
-            title: .Some(if parent { "Choose a parent folder" } else { "Open a Git repository" }),
-            prompt: .Some(if parent { "Choose" } else { "Open" }),
-            can_choose_files: false, can_choose_directories: true
-        }
-        try {
-            if ui.desktop.open_files(picker)? is .Some(paths) && !paths.is_empty() {
-                if parent {
-                    let child = filename(s.path)
-                    s.path = std.path.join(paths[0], if child.is_empty() { "worktree" } else { child.clone() })
-                } else { open_project(mut s, paths[0]) }
-            }
-        } catch { ui.desktop.Error.Unsupported => s.panel = .Projects
-            _ => report(mut s, "The folder picker could not open. Enter a path in Projects.") }
+        accept_folder(mut s, parent, choose_folder(parent))
     }
     if !s.copy.is_empty() {
         let ok = ui.engine.host_clipboard_write(handle, s.copy)
@@ -129,8 +149,12 @@ fn desktop_effects(mut s: State, file: str, handle: u64)
         s.note = if ok { "Copied to clipboard" } else { "Clipboard unavailable" }
     }
     if !s.reveal.is_empty() {
-        try { ui.desktop.reveal_file(s.reveal)? }
-        catch { _ => report(mut s, "Could not reveal this path in the file manager.") }
+        if std.os.target() is .Linux {
+            if !linux_reveal(s.reveal) { report(mut s, "Could not open this folder. Check that a file manager is installed.") }
+        } else {
+            try { ui.desktop.reveal_file(s.reveal)? }
+            catch { _ => report(mut s, "Could not reveal this path in the file manager.") }
+        }
         s.reveal = ""
     }
     if s.persist {
@@ -141,7 +165,7 @@ fn desktop_effects(mut s: State, file: str, handle: u64)
 }
 
 fn window_loop(mut s: State, file: str, requests: std.sync.Channel<Job>, replies: std.sync.Channel<Answer>)
-        -> u8 needs { ui.WindowHost, ui.desktop.Host, std.sys.Fs } {
+        -> u8 needs { ui.WindowHost, ui.desktop.Host, std.sys.Fs, std.sys.Process } {
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
     let smoke_step: u64 = 0

@@ -52,6 +52,7 @@ struct State {
     draft: Action = Action { verb: .Create }
     selected_tree: u64 = 0
     smoke: bool = false
+    render_only: bool = false
     width: f32 = 1300.0
     height: f32 = 814.0
 }

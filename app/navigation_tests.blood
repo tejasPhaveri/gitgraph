@@ -1,4 +1,4 @@
-namespace switchyard
+namespace dal_gitgraph
 
 fn tab_strip() -> ui.Id { ui.key("root").child("workspace").child("tabs") }
 
@@ -11,7 +11,7 @@ fn visit(mut w: ui.Scene<Msg>, mut s: State, id: ui.Id) {
 
 test "compact navigation shows search only on request and escape restores unfiltered history" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("yard-find")?
+        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-find")?
         defer tmp.close_quiet()
         let g = git_host()
         let root = tmp.path()
@@ -57,7 +57,7 @@ test "compact navigation shows search only on request and escape restores unfilt
 
 test "one branch chooser searches tags and local branches and allows clearing an explicit scope" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("yard-choose")?
+        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-choose")?
         defer tmp.close_quiet()
         let g = git_host()
         let root = tmp.path()

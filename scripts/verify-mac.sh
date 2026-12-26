@@ -3,19 +3,24 @@
 set -eu
 root=$(CDPATH='' cd "$(dirname "$0")/.." && pwd -P)
 cd "$root"
-archive="$root/dist/Switchyard-macOS-arm64.zip"
+archive="$root/dist/DAL-gitgraph-macOS-arm64.zip"
 test -s "$archive"
 mkdir -p .build
 stage=$(mktemp -d "$root/.build/check-mac.XXXXXXXX")
 unzip -tq "$archive"
 ditto -x -k "$archive" "$stage"
-app="$stage/Switchyard.app"
-exe="$app/Contents/MacOS/Switchyard"
+app="$stage/DAL-gitgraph.app"
+exe="$app/Contents/MacOS/DAL-gitgraph"
 test -x "$exe"
-plutil -lint "$app/Contents/Info.plist"
+plist="$app/Contents/Info.plist"
+plutil -lint "$plist"
+for key in CFBundleName CFBundleDisplayName CFBundleExecutable CFBundleIconFile; do
+    test "$(plutil -extract "$key" raw "$plist")" = "DAL-gitgraph"
+done
+test -s "$app/Contents/Resources/DAL-gitgraph.icns"
 codesign --verify --strict --deep --verbose=2 "$app"
 lipo -verify_arch arm64 "$exe"
-cmp "$exe" "$root/dist/Switchyard.app/Contents/MacOS/Switchyard"
+cmp "$exe" "$root/dist/DAL-gitgraph.app/Contents/MacOS/DAL-gitgraph"
 otool -L "$exe" | awk 'NR > 1 && $1 !~ /^\/(usr\/lib|System\/Library)\// { print "Unexpected dependency", $1; bad = 1 } END { exit bad }'
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 repo=$(TMPDIR="$stage" ./scripts/sample.sh)

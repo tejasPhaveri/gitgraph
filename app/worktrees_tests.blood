@@ -1,8 +1,8 @@
-namespace switchyard
+namespace dal_gitgraph
 
 test "existing branch picker skips checked-out branches and opens the linked folder as a tab" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("yard-tree-ui")?
+        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-tree-ui")?
         defer tmp.close_quiet()
         let g = git_host()
         g.home = tmp.path()
@@ -85,7 +85,7 @@ test "existing branch picker skips checked-out branches and opens the linked fol
 
 test "ignored files alone protect linked worktrees from removal" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("yard-tree-ignored")?
+        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-tree-ignored")?
         defer tmp.close_quiet()
         let g = git_host()
         let root = tmp.join("main")?

@@ -1,4 +1,4 @@
-namespace switchyard
+namespace dal_gitgraph
 
 fn audit_controls(w: ui.Scene<Msg>, view: str) fails { Problem } {
     let found = ui.lint_layout(w, ui.LayoutLintConfig { check_text_below_6pt: true })

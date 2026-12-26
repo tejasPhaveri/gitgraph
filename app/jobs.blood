@@ -1,4 +1,4 @@
-namespace switchyard
+namespace dal_gitgraph
 
 @derive(Copy, Eq)
 enum JobType { Open, Refresh, Change, Detail, Patch, HistoryPatch }

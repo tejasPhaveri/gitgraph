@@ -8,8 +8,8 @@ mkdir -p .build
 stage=$(mktemp -d "$root/.build/check-windows.XXXXXXXX")
 target=x86_64-pc-windows-msvc
 ./scripts/blood pkg fetch
-./scripts/blood build switchyard.main --emit ir --target "$target" -o "$stage/ir"
-grep -Fxq "entry: switchyard.main" "$stage/ir/MANIFEST.txt"
+./scripts/blood build dal_gitgraph.main --emit ir --target "$target" -o "$stage/ir"
+grep -Fxq "entry: dal_gitgraph.main" "$stage/ir/MANIFEST.txt"
 grep -Fxq "target: $target" "$stage/ir/MANIFEST.txt"
 for src in d3d12_win.c text_win.c shell_win.c uia_win.c desktop_win.c; do
     grep -q "/win/$src " "$stage/ir/MANIFEST.txt"

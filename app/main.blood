@@ -1,4 +1,6 @@
-namespace switchyard
+namespace dal_gitgraph
+
+const APP_NAME: str = "DAL-gitgraph"
 
 struct Launch {
     paths: Vec<str> = []
@@ -83,8 +85,8 @@ fn boot(g: Git, opts: Launch, session: Session) -> State needs { std.sys.Fs, std
 }
 
 fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
-    let title = if s.projects.is_empty() { "Switchyard" }
-        else { "${filename(s.projects[s.active].repo.root)}  —  Switchyard" }
+    let title = if s.projects.is_empty() { APP_NAME }
+        else { "${filename(s.projects[s.active].repo.root)}  —  $APP_NAME" }
     sh.window_with(ui.app.MAIN, title, ui.app.WindowSpec {
         kind: .Standard {
             initial_size: ui.app.Size.new(s.width, s.height)
@@ -181,9 +183,10 @@ fn window_loop(mut s: State, file: str, requests: std.sync.Channel<Job>, replies
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live } {
         let opts = launch_options(std.os.args())
-        let file = if opts.clean { "" } else { settings_file() }
+        let base = if opts.clean { "" } else { settings_base() }
+        let file = session_file(base)
         let g = git_host()
-        let s = boot(g, opts, load_session(file))
+        let s = boot(g, opts, restore_session(base))
         let requests = std.sync.Channel.unbounded<Job>()
         let replies = std.sync.Channel.unbounded<Answer>()
         defer requests.release()

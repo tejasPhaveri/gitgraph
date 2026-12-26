@@ -1,21 +1,21 @@
-# Switchyard
+# DAL-gitgraph
 
-Switchyard is a native Git client for Apple Silicon Macs. Its interface and Git integration are written in [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23). It opens local working trees in project tabs and uses the Git executable on your Mac. You can run the app without installing Blood, an editor or a web runtime.
+DAL-gitgraph is a native Git client for Apple Silicon Macs. Its interface and Git integration are written in [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23). It opens local working trees in project tabs and uses the Git executable on your Mac. You can run the app without installing Blood, an editor or a web runtime.
 
-![Switchyard showing the commit graph and three project tabs in a temporary repository](docs/history.png)
+![DAL-gitgraph showing the commit graph and three project tabs in a temporary repository](docs/history.png)
 
 ## Get started
 
 1. Use an Apple Silicon Mac with macOS 15 or later. Confirm that `git --version` works. The build was tested on macOS 27.3 with Apple Git 2.54.0.
-2. Unzip `Switchyard-macOS-arm64.zip` and open `Switchyard.app`. This is an ad-hoc signed local build without a Developer ID or notarization. macOS may ask you to review a copy downloaded from the internet.
+2. Unzip `DAL-gitgraph-macOS-arm64.zip` and open `DAL-gitgraph.app`. This is an ad-hoc signed local build without a Developer ID or notarization. macOS may ask you to review a copy downloaded from the internet.
 3. Choose **Open repository** and pick a trusted working tree. Selecting one of its subfolders also works. **Open by path** accepts an absolute path or a path starting with `~/`.
-4. Select **+** to open another repository. Click the Switchyard mark at the upper left or use **⌘T** to see all open tabs and recent folders. Hover over an inactive tab to reveal its close button.
+4. Select **+** to open another repository. Click the DAL-gitgraph mark at the upper left or use **⌘T** to see all open tabs and recent folders. Hover over an inactive tab to reveal its close button.
 
 To try the app without touching a personal project, run the following from a built source checkout. It creates a temporary repository named Waypoint with branches, merge commits, tags, three working trees, a stash, a partially staged TypeScript file and a local bare remote. The command disables session persistence for this launch.
 
 ```sh
 repo=$(./scripts/sample.sh)
-open -n dist/Switchyard.app --args --no-session \
+open -n dist/DAL-gitgraph.app --args --no-session \
   --repo "$repo" --repo "$repo/../Guide" --repo "$repo/../Waypoint QA" --repo "$repo"
 ```
 
@@ -45,11 +45,11 @@ open -n dist/Switchyard.app --args --no-session \
 
 ## Behavior and limits
 
-Switchyard uses ordinary Git arguments, literal pathspecs and the existing Git configuration. Git hooks, filters and credential helpers can run, so use trusted repositories. Remote operations use your existing credentials with terminal prompts disabled. There is no built-in login flow, clone wizard, force push, hard reset or conflict editor.
+DAL-gitgraph uses ordinary Git arguments, literal pathspecs and the existing Git configuration. Git hooks, filters and credential helpers can run, so use trusted repositories. Remote operations use your existing credentials with terminal prompts disabled. There is no built-in login flow, clone wizard, force push, hard reset or conflict editor.
 
-The active repository refreshes locally about every 15 seconds while idle. Switchyard checks the repository root and HEAD before applying edits. It compares staged paths, modes and object IDs again before a commit, and checks hunk content before applying a partial change. These checks help detect changes from other clients. Git's own locking and conflict rules still apply. Branch deletion uses `git branch -d`. Removal is restricted to unlocked, non-current linked worktrees with no reported local or ignored files.
+The active repository refreshes locally about every 15 seconds while idle. DAL-gitgraph checks the repository root and HEAD before applying edits. It compares staged paths, modes and object IDs again before a commit, and checks hunk content before applying a partial change. These checks help detect changes from other clients. Git's own locking and conflict rules still apply. Branch deletion uses `git branch -d`. Removal is restricted to unlocked, non-current linked worktrees with no reported local or ignored files.
 
-Open and recent folder paths and the active tab index are stored in `~/Library/Application Support/Switchyard/session.json`. Commit drafts are kept in memory per tab and disappear when a tab closes or the app quits. Use `--no-session` to skip reading and writing session state. You can repeat `--repo PATH` and select an initial page with `--changes` or `--worktrees`.
+Open and recent folder paths and the active tab index are stored in `~/Library/Application Support/DAL-gitgraph/session.json`. If this file does not exist, DAL-gitgraph reopens tabs and recent folders from the previous version. It leaves the earlier session file untouched. Commit drafts are kept in memory per tab and disappear when a tab closes or the app quits. Use `--no-session` to skip reading and writing session state. You can repeat `--repo PATH` and select an initial page with `--changes` or `--worktrees`.
 
 Patch capture is bounded at 4 MiB, with up to 12,000 displayed lines and 280 lines per page. Individual long lines are shortened. Partial staging is available for complete, supported text diffs. Binary, renamed, mode-changing and new files use whole-file actions. Non-UTF-8 paths fail closed. Use Git directly for unusually large output or unsupported paths.
 
@@ -60,7 +60,7 @@ Install Apple's command line developer tools and Git. The first build downloads 
 ```sh
 make mac
 make verify
-open dist/Switchyard.app
+open dist/DAL-gitgraph.app
 ```
 
 `make mac` runs checks, lint and the native test suite, then builds and ad-hoc signs the release app and makes the Mac ZIP. `make verify` extracts the ZIP, checks the signature and linked libraries, renders fourteen views, runs a live window test and checks that sample refs and working state are unchanged. This needs a signed-in Mac desktop with Metal. `make test` runs the test suite separately. `make icon` rebuilds the bundled vector-derived icon with Swift and iconutil. `make source` packages the sources, scripts, notices and screenshots.
@@ -71,7 +71,7 @@ The project uses the Blood UI, UI app and desktop packages. Their license and no
 
 [Blood's UI documentation](https://github.com/anomalyco/blood/blob/v0.0.23/pkg/ui/README.md) classifies its Win32, Direct3D 12 and DirectWrite backend as experimental. The [Windows build guide](https://github.com/anomalyco/blood/blob/v0.0.23/docs/windows-bootstrap.md) distinguishes compiler support from desktop UI testing.
 
-On the Mac, `make windows-check` successfully generated Windows x64 LLVM IR and compiled all 103 generated modules to AMD64 COFF objects. This verifies the Blood code generation path. The native Windows C modules, SDK link, window, Git for Windows behavior and packaging remain unverified. There is no Windows executable in this release.
+On the Mac, `make windows-check` successfully generated Windows x64 LLVM IR and compiled all generated modules to AMD64 COFF objects. This verifies the Blood code generation path. The native Windows C modules, SDK link, window, Git for Windows behavior and packaging remain unverified. There is no Windows executable in this release.
 
 The included `scripts/check-windows.ps1` is a separate native build and window smoke test for a Windows machine. It needs Blood 0.0.23, Git, Clang, LLD, Visual Studio C++ Build Tools and the Windows SDK. Run it from PowerShell in an x64 Native Tools environment. It builds a release executable and opens a disposable Git repository.
 

@@ -1,4 +1,4 @@
-namespace switchyard
+namespace dal_gitgraph
 
 fn mutate(mut s: State, move a: Action) {
     let p = s.projects[s.active]

@@ -1,4 +1,4 @@
-namespace switchyard
+namespace dal_gitgraph
 
 fn change_group(p: Project, side: Side, width: f32, mut v: ui.View<Msg>) {
     let count = p.repo.count(side)

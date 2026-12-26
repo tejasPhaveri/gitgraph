@@ -1,4 +1,4 @@
-namespace switchyard
+namespace dal_gitgraph
 
 @derive(std.Json, Eq)
 struct Session {
@@ -7,16 +7,28 @@ struct Session {
     recents: Vec<str> = []
 }
 
-fn settings_file() -> str needs { std.sys.Env } {
-    let base = if std.os.target() is .Windows {
+fn settings_base() -> str needs { std.sys.Env } {
+    if std.os.target() is .Windows {
         std.sys.Env.var("LOCALAPPDATA") ?? ""
     } else {
         let home = std.sys.Env.var("HOME") ?? ""
         if home.is_empty() { return "" }
         std.path.join(home, "Library/Application Support")
     }
+}
+
+fn session_file(base: str, name: str = APP_NAME) -> str {
     if base.is_empty() { return "" }
-    std.path.join(base, "Switchyard/session.json")
+    std.path.join(std.path.join(base, name), "session.json")
+}
+
+// Read the previous session only until this app saves its own. An empty or
+// unreadable new session must never bring back previously closed tabs.
+fn restore_session(base: str) -> Session needs { std.sys.Fs } {
+    if base.is_empty() { return Session {} }
+    let file = session_file(base)
+    if std.sys.Fs.exists(file) ?? true { return load_session(file) }
+    load_session(session_file(base, "Switchyard"))
 }
 
 fn load_session(file: str) -> Session needs { std.sys.Fs } {

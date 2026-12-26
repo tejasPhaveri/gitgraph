@@ -1,8 +1,8 @@
-namespace switchyard
+namespace dal_gitgraph
 
 test "hunks round trip through the index, including tabs, CRLF and a missing final newline" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("yard-hunks")?
+        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-hunks")?
         defer tmp.close_quiet()
         let g = git_host()
         let root = tmp.path()
@@ -44,7 +44,7 @@ test "hunks round trip through the index, including tabs, CRLF and a missing fin
 
 test "a changed patch is rejected and one hunk uses the single file action" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("yard-hunk-ui")?
+        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-hunk-ui")?
         defer tmp.close_quiet()
         let g = git_host()
         let root = tmp.path()
@@ -80,7 +80,7 @@ test "a changed patch is rejected and one hunk uses the single file action" {
 
 test "only multi-hunk files offer per-block actions, and the row shortcut remains on hover" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("yard-blocks")?
+        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-blocks")?
         defer tmp.close_quiet()
         let g = git_host()
         let root = tmp.path()

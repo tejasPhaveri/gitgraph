@@ -1,4 +1,4 @@
-namespace switchyard
+namespace dal_gitgraph
 
 @derive(Copy, Eq)
 struct Edge { from_lane: u64, to_lane: u64, color: u64 }

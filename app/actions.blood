@@ -1,4 +1,4 @@
-namespace switchyard
+namespace dal_gitgraph
 
 @derive(Copy, Eq)
 enum Verb {
@@ -194,13 +194,13 @@ fn perform(g: Git, root: str, a: Action) -> str needs { std.sys.Process } fails 
     if a.verb != Verb.Fetch {
         let current = status(g, root)?
         if current.branch != a.branch || current.oid != a.oid {
-            fail Problem { message: "HEAD changed outside Switchyard. The view has been refreshed. Review the branch and try again." }
+            fail Problem { message: "HEAD changed outside $APP_NAME. The view has been refreshed. Review the branch and try again." }
         }
         if a.verb == Verb.Pull && !a.target.is_empty() && a.target != current.upstream {
             fail Problem { message: "The upstream changed. Review the refreshed branch before pulling." }
         }
         if (a.verb == Verb.Commit || a.verb == Verb.UnstageAll) && a.index_state != current.index_state {
-            fail Problem { message: "Staged content changed outside Switchyard. Review the refreshed index and try again." }
+            fail Problem { message: "Staged content changed outside $APP_NAME. Review the refreshed index and try again." }
         }
         if (a.verb == Verb.Stage || a.verb == Verb.Unstage) && !current.changes.contains(a.file) {
             fail Problem { message: "That file’s status changed. Review the refreshed changes." }

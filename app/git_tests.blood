@@ -1,8 +1,8 @@
-namespace switchyard
+namespace dal_gitgraph
 
 test "Git takes literal arguments and preserves paths with spaces" {
     provide { std.sys.Host } {
-        let dir = std.r#test.TempDir.with_prefix("switchyard")?
+        let dir = std.r#test.TempDir.with_prefix("dal-gitgraph")?
         defer dir.close_quiet()
         let g = git_host()
         let p = std.path.join(dir.path(), "a repo ü ")

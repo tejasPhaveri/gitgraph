@@ -1,4 +1,4 @@
-namespace switchyard
+namespace dal_gitgraph
 
 fn apply(g: Git, p: str, v: Verb, target: str = "", text: str = "", path: str = "")
         needs { std.sys.Process } fails { Problem } {
@@ -16,7 +16,7 @@ fn index_action(g: Git, p: str, v: Verb, file: Change) needs { std.sys.Process }
 
 test "staging previews use the correct side, including before the first commit" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("yard-changes")?
+        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-changes")?
         defer tmp.close_quiet()
         let p = tmp.path()
         let g = git_host()
@@ -60,7 +60,7 @@ test "staging previews use the correct side, including before the first commit" 
 
 test "branch and worktree actions preserve dirty files and reject stale confirmations" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("yard-actions")?
+        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-actions")?
         defer tmp.close_quiet()
         let g = git_host()
         let p = tmp.join("primary")?
@@ -100,7 +100,7 @@ test "branch and worktree actions preserve dirty files and reject stale confirma
 
 test "remote operations stay on a temporary local bare remote" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("yard-remote")?
+        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-remote")?
         defer tmp.close_quiet()
         let g = git_host()
         let p = tmp.join("working")?

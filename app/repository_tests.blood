@@ -1,4 +1,4 @@
-namespace switchyard
+namespace dal_gitgraph
 
 fn test_repo(g: Git, p: str) needs { std.sys.Process } fails { Problem } {
     let _ = execute(g, p, ["init", "-b", "main"])?
@@ -47,7 +47,7 @@ test "a merge and a shared parent form a continuous two-lane graph" {
 
 test "empty, staged, dirty, merged, tagged, filtered, detached and linked repositories" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("yard")?
+        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph")?
         defer tmp.close_quiet()
         let path = tmp.join("sample")?
         let wt = tmp.join("second tree")?

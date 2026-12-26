@@ -1,8 +1,8 @@
-namespace switchyard
+namespace dal_gitgraph
 
 test "first branch and staged-content drift checks use the current index rather than the working copy" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("yard-index")?
+        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-index")?
         defer tmp.close_quiet()
         let g = git_host()
         let root = tmp.path()
@@ -30,7 +30,7 @@ test "first branch and staged-content drift checks use the current index rather 
 
 test "merge conflict is reported with fresh state, abort restores the starting branch" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("yard-conflict")?
+        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-conflict")?
         defer tmp.close_quiet()
         let g = git_host()
         let root = tmp.path()
@@ -61,7 +61,7 @@ test "merge conflict is reported with fresh state, abort restores the starting b
 
 test "cherry-pick, revert, rename preview, unstage rename and binary patches" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("yard-pick")?
+        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-pick")?
         defer tmp.close_quiet()
         let root = tmp.path()
         let g = git_host()
@@ -97,7 +97,7 @@ test "cherry-pick, revert, rename preview, unstage rename and binary patches" {
 
 test "a missing nested repository never falls back to staging in its parent" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("yard-parent")?
+        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-parent")?
         defer tmp.close_quiet()
         let g = git_host()
         let root = tmp.path()
@@ -117,7 +117,7 @@ test "a missing nested repository never falls back to staging in its parent" {
 
 test "repository worker responds off the window thread and drains after close" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let tmp = std.r#test.TempDir.with_prefix("yard-jobs")?
+        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-jobs")?
         defer tmp.close_quiet()
         let g = git_host()
         let root = tmp.path()

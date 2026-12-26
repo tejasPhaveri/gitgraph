@@ -1,4 +1,4 @@
-namespace switchyard
+namespace dal_gitgraph
 
 /// An original switch-track drawing for the empty window. The same colors identify
 /// lines in history. It uses the window renderer at native backing scale.
@@ -59,7 +59,7 @@ fn welcome(s: State, mut v: ui.View<Msg>) {
         welcome_graph(mut v)
         v.decorative()
         space_y(mut v, "breath", 27.0)
-        label(mut v, "title", "Switchyard", TEXT, 35.0, ui.FACE_BOLD)
+        label(mut v, "title", APP_NAME, TEXT, 35.0, ui.FACE_BOLD)
         v.describe_heading()
         space_y(mut v, "before", 26.0)
         v.row("actions", ui.Box { gap: 10.0, w: .Hug, align: .Center }) { mut v =>

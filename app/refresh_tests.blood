@@ -1,8 +1,8 @@
-namespace switchyard
+namespace dal_gitgraph
 
 test "a late periodic refresh cannot swallow a click or overwrite a new selection" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("yard-refresh")?
+        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-refresh")?
         defer tmp.close_quiet()
         let g = git_host()
         let root = tmp.path()
@@ -31,7 +31,7 @@ test "a late periodic refresh cannot swallow a click or overwrite a new selectio
 
 test "editing the next commit message while Git runs preserves that draft" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("yard-draft")?
+        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-draft")?
         defer tmp.close_quiet()
         let g = git_host()
         let root = tmp.path()
@@ -51,7 +51,7 @@ test "editing the next commit message while Git runs preserves that draft" {
 
 test "confirming with a moved branch fails and rebase succeeds after review" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("yard-rebase")?
+        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-rebase")?
         defer tmp.close_quiet()
         let g = git_host()
         let root = tmp.path()

@@ -1,4 +1,4 @@
-namespace switchyard
+namespace dal_gitgraph
 
 fn dangerous(v: Verb) -> bool {
     v == Verb.Delete || v == Verb.RemoveTree || v == Verb.AbortOp || v == Verb.Rebase

@@ -1,4 +1,4 @@
-namespace switchyard
+namespace dal_gitgraph
 
 fn status_color(code: str) -> u32 {
     match code { "A" | "?" => GREEN, "R" | "C" => LILAC, "D" | "U" => RED, _ => GOLD }

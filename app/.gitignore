@@ -6,4 +6,5 @@
 *.exp
 *.o
 *.obj
-/switchyard
+/dal_gitgraph
+/DAL-gitgraph

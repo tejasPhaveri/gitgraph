@@ -1,4 +1,4 @@
-namespace switchyard
+namespace dal_gitgraph
 
 fn panel_title(mut v: ui.View<Msg>, title: str, symbol: str, ink: u32 = ACCENT) {
     v.row("header", ui.Box { gap: 10.0, align: .Center, pad: ui.Insets { left: 19.0, right: 13.0 },

@@ -1,4 +1,4 @@
-namespace switchyard
+namespace dal_gitgraph
 
 /// Hunk operations use only Git's original bytes for regular, modified files.
 /// New files, chmod, submodules, renames and truncated previews keep whole-file actions.

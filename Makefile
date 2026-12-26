@@ -10,9 +10,9 @@ test:
 run:
 	./scripts/blood run
 icon:
-	mkdir -p .build/packaging/Switchyard.iconset
-	swift scripts/icon.swift .build/packaging/Switchyard.iconset
-	iconutil -c icns .build/packaging/Switchyard.iconset -o assets/Switchyard.icns
+	mkdir -p .build/packaging/DAL-gitgraph.iconset
+	swift scripts/icon.swift .build/packaging/DAL-gitgraph.iconset
+	iconutil -c icns .build/packaging/DAL-gitgraph.iconset -o assets/DAL-gitgraph.icns
 sample:
 	./scripts/sample.sh
 verify:

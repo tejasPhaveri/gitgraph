@@ -1,4 +1,4 @@
-namespace switchyard
+namespace dal_gitgraph
 
 fn test_draw(s: State, mut v: ui.View<Msg>) { draw(ui.app.MAIN, s, mut v) }
 fn test_on(mut s: State, move m: Msg, move effects: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
@@ -59,7 +59,7 @@ test "native pointer hits and modal shielding use the actual welcome and project
 
 test "click status, stage, edit the summary, commit, inspect and compare with Git" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("yard-ui")?
+        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-ui")?
         defer tmp.close_quiet()
         let root = tmp.path()
         let g = git_host()
@@ -122,7 +122,7 @@ test "click status, stage, edit the summary, commit, inspect and compare with Gi
 
 test "project tabs keep independent drafts, switch by shortcut, persist and reopen" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("yard-tabs")?
+        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-tabs")?
         defer tmp.close_quiet()
         let one = tmp.join("app")?
         let two = tmp.join("docs")?
@@ -161,5 +161,31 @@ test "project tabs keep independent drafts, switch by shortcut, persist and reop
         assert s.active == 0 && s.projects.len() == 1 && s.projects[0].repo.root == two
         close_project(mut s, 0)
         assert s.projects.is_empty()
+    }
+}
+
+test "renamed app restores previous tabs until the new session is saved" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-session")?
+        defer tmp.close_quiet()
+        let base = tmp.path()
+        let legacy = std.path.join(tmp.join("Switchyard")?, "session.json")
+        let current = std.path.join(tmp.join("DAL-gitgraph")?, "session.json")
+        let previous = Session { projects: ["one", "two"], selected: 1, recents: ["two", "one", "three"] }
+        let empty = Session {}
+        assert session_file(base) == current
+        assert restore_session(base) == empty
+        save_session(legacy, previous)?
+        assert restore_session(base) == previous
+        assert !std.sys.Fs.exists(current)?
+        assert session_file("").is_empty() && restore_session("") == empty
+        save_session(current, empty)?
+        assert restore_session(base) == empty
+        let saved = Session { projects: ["four"], recents: ["four", "two"] }
+        save_session(current, saved)?
+        assert restore_session(base) == saved
+        std.sys.write_text(current, "{invalid")?
+        assert restore_session(base) == empty
+        assert load_session(legacy) == previous
     }
 }

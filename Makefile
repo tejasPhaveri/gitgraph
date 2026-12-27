@@ -1,10 +1,11 @@
 SHELL := /bin/sh
 ARCH ?= amd64
+LIMIT ?= 90
 .PHONY: mac ubuntu test run icon sample verify windows-check source
 mac:
 	./scripts/build-mac.sh
 ubuntu:
-	docker build --platform=linux/$(ARCH) --file scripts/ubuntu.Dockerfile --output type=local,dest=dist .
+	docker build --platform=linux/$(ARCH) --build-arg LIMIT=$(LIMIT) --file scripts/ubuntu.Dockerfile --output type=local,dest=dist .
 test:
 	./scripts/blood pkg fetch
 	./scripts/blood check

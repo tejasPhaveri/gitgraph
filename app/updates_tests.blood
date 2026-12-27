@@ -115,3 +115,10 @@ test "the update button walks from offer to restart and recovers from failures" 
     hear(mut s, News { step: .Install })
     assert s.quit
 }
+
+test "only web addresses are opened as links" {
+    assert web_address("https://github.com/DevAccel-Labs/DAL-gitgraph/pull/3")
+    for url in ["", "file:///etc/passwd", "javascript:alert(1)", "calc.exe", "https://a b", "https://a\n", "https://a\"&calc"] {
+        assert !web_address(url)
+    }
+}

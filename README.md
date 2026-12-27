@@ -119,9 +119,9 @@ open dist/DAL-gitgraph.app
 
 `make mac` runs checks, lint and the native test suite, then builds and ad-hoc signs the release app and makes the Mac ZIP. `make verify` extracts the ZIP, checks the signature and linked libraries, renders every screen, runs a live window test with a real right-click and checks that sample refs and working state are unchanged. This needs a signed-in Mac desktop with Metal. `make test` runs the test suite separately. `make icon` rebuilds the bundled vector-derived icon with Swift and iconutil. `make source` packages the sources, scripts, notices and screenshots.
 
-The only code outside Blood is `app/native`, a small AppKit bridge that passes right-clicks to the UI, which the toolkit drops on macOS, and smooths text. On Ubuntu and Windows, click a label or use **…** instead.
+The only code outside Blood is in `app/native`. It passes right-clicks to the UI, which the toolkit drops on macOS, smooths text there, and opens the folder picker and links on macOS and Windows. On Ubuntu and Windows, click a label or use **…** instead.
 
-The project uses the Blood UI, UI app and desktop packages. Their license and notices ship under `assets/Blood` and in the app bundle.
+The project uses the Blood UI and UI app packages. Their license and notices ship under `assets/Blood` and in the app bundle.
 
 ## Build and verify Ubuntu packages
 

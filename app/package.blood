@@ -6,13 +6,12 @@ Package {
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
-        Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
         Dep { name: "ui.tokens", source: .Blood }
     ]
     ffi: Ffi {
-        symbols: ["dal_context_*"]
-        macos: Link { c_sources: ["native/context_mac.m", "native/text_mac.m"], c_flags: ["-fobjc-arc"], frameworks: ["AppKit", "CoreGraphics"] }
+        symbols: ["dal_context_*", "dal_desktop_*"]
+        macos: Link { c_sources: ["native/context_mac.m", "native/text_mac.m", "native/desktop_mac.m"], c_flags: ["-fobjc-arc"], frameworks: ["AppKit", "CoreGraphics"] }
         linux: Link { c_sources: ["native/context_other.c"] }
-        windows: Link { c_sources: ["native/context_other.c"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+        windows: Link { c_sources: ["native/context_other.c", "native/desktop_win.c"], c_flags: ["-DWIN32_LEAN_AND_MEAN", "-DUNICODE", "-DCOBJMACROS"], libs: ["shell32", "ole32", "uuid", "user32"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
 }

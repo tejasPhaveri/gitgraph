@@ -83,7 +83,7 @@ fn github(g: Git, args: Vec<str>, budget: u64 = 30) -> str needs { std.sys.Proce
     cmd.timeout_ns = budget * 1000000000
     cmd.args = args.clone()
     let out = std.sys.run_bytes(cmd, 16777216) catch {
-        std.sys.IoError { .. } => fail Problem { message: "Install the GitHub CLI (gh) and sign in with “gh auth login” to use pull requests." }
+        std.sys.IoError { .. } => fail Problem { message: "Install the GitHub CLI (gh) and sign in with “gh auth login” to use pull requests and updates." }
     }
     let ok = match out.status { .Code { code } => code == 0, _ => false }
     if !ok || out.timed_out || out.truncated {

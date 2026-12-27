@@ -158,21 +158,6 @@ fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     }
 }
 
-fn choose_folder() -> FolderResult needs { ui.desktop.Host, std.sys.Process } {
-    if std.os.target() is .Linux { return linux_folder_dialog() }
-    let picker = ui.desktop.OpenFileOptions {
-        title: .Some("Open a Git repository"), prompt: .Some("Open"),
-        can_choose_files: false, can_choose_directories: true
-    }
-    let selected = ui.desktop.open_files(picker) catch {
-        ui.desktop.Error.Unsupported => return .Unavailable
-        ui.desktop.Error.Failed { .. } | ui.desktop.Error.InvalidInput { .. } | ui.desktop.Error.InvalidUrl { .. } =>
-            return .Failed("The folder picker could not open. Enter a path directly.")
-    }
-    if selected is .Some(paths) && !paths.is_empty() { return .Chosen(paths[0].clone()) }
-    .Cancelled
-}
-
 fn accept_folder(mut s: State, move result: FolderResult) {
     match move result {
         .Chosen(folder) => open_project(mut s, folder)
@@ -183,7 +168,7 @@ fn accept_folder(mut s: State, move result: FolderResult) {
 }
 
 fn desktop_effects(mut s: State, file: str, handle: u64)
-        needs { ui.WindowHost, ui.desktop.Host, std.sys.Fs, std.sys.Process } {
+        needs { ui.WindowHost, Desktop, std.sys.Fs, std.sys.Process } {
     if s.picker {
         s.picker = false
         accept_folder(mut s, choose_folder())
@@ -194,11 +179,7 @@ fn desktop_effects(mut s: State, file: str, handle: u64)
         s.note = if ok { "Copied to clipboard" } else { "Clipboard unavailable" }
     }
     if !s.url.is_empty() {
-        try { ui.desktop.open_url(s.url)? }
-        catch {
-            ui.desktop.Error.Unsupported | ui.desktop.Error.Failed { .. } | ui.desktop.Error.InvalidInput { .. }
-                | ui.desktop.Error.InvalidUrl { .. } => s.note = "Could not open the link."
-        }
+        if !open_link(s.url) { s.note = "Could not open the link." }
         s.url = ""
     }
     if s.persist {
@@ -248,7 +229,7 @@ fn updater_effects(mut s: State, orders: std.sync.Channel<Order>, news: std.sync
 
 fn window_loop(mut s: State, file: str, requests: std.sync.Channel<Job>, pulls: std.sync.Channel<Job>,
         replies: std.sync.Channel<Answer>, orders: std.sync.Channel<Order>, news: std.sync.Channel<News>)
-        -> u8 needs { ui.WindowHost, ui.desktop.Host, std.sys.Fs, std.sys.Process, std.sys.Stdio, ContextClicks } {
+        -> u8 needs { ui.WindowHost, Desktop, std.sys.Fs, std.sys.Process, std.sys.Stdio, ContextClicks } {
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     if std.os.target() is .MacOs { r.font(CODE_FACE, "Menlo") }
     defer r.close()
@@ -292,7 +273,7 @@ fn window_loop(mut s: State, file: str, requests: std.sync.Channel<Job>, pulls: 
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, ContextClicks } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, Desktop, ContextClicks } {
         let opts = launch_options(std.os.args())
         if opts.version { return say("$APP_NAME $APP_VERSION") }
         if opts.self_update { return self_update(git_host(), find_place(settings_base()), opts.feed) }

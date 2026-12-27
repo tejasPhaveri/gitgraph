@@ -1,0 +1,37 @@
+namespace dal_gitgraph
+
+extern service Desktop {
+    fn pick_folder(mut out: [u8]) -> i64 = "dal_desktop_pick_folder"
+    fn open_url(url: [u8]) -> i32 = "dal_desktop_open_url"
+}
+
+fn choose_folder() -> FolderResult needs { Desktop, std.sys.Process } {
+    if std.os.target() is .Linux { return linux_folder_dialog() }
+    let out: [u8; 32768] = [0u8; 32768]
+    let n = Desktop.pick_folder(mut out)
+    if n == 0 { return .Cancelled }
+    if n < 0 || n > 32768 { return .Failed("The folder picker could not open. Enter a path directly.") }
+    let path = std.bytes.to_str(out[0..n.to_u64()]) catch {
+        std.Malformed { .. } => return .Failed("This folder's name is not valid Unicode. Rename it first.")
+    }
+    .Chosen(path)
+}
+
+/// Links come from GitHub, so never hand the system anything but a web address.
+fn web_address(url: str) -> bool {
+    if !url.starts_with("https://") && !url.starts_with("http://") { return false }
+    for i in 0..url.len() { if url.byte(i) <= ' ' || url.byte(i) == '"' || url.byte(i) == 127 { return false } }
+    url.len() < 4096
+}
+
+fn open_link(url: str) -> bool needs { Desktop, std.sys.Process } {
+    if !web_address(url) { return false }
+    if !(std.os.target() is .Linux) { return Desktop.open_url(std.bytes.of_str(url).view_of()) == 1 }
+    let cmd = std.sys.command("/usr/bin/xdg-open")
+    cmd.args = [url.clone()]
+    cmd.stdout = .Null
+    cmd.stderr = .Null
+    cmd.timeout_ns = 10000000000
+    let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return false }
+    match out.status { .Code { code } => code == 0, _ => false }
+}

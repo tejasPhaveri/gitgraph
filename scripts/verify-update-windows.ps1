@@ -1,7 +1,7 @@
 # Install an older build with its setup program, update it to dist\feed through its window,
 # and check that the new version opens. Build both first:
 #   scripts\build-windows.ps1 -Version 0.0.1     then     scripts\build-windows.ps1
-# dist\feed holds the files signed by scripts/release.sh --local on the Mac.
+# Move the older setup program to dist\old. dist\feed holds the files signed by scripts/release.sh.
 # This installs DAL-gitgraph for the current user and removes it again at the end.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -31,7 +31,7 @@ function New-Feed {
     $copy
 }
 
-$setup = Start-Process (Join-Path $root 'dist\DAL-gitgraph-Windows-x64-Setup-0.0.1.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru -Wait
+$setup = Start-Process (Join-Path $root 'dist\old\DAL-gitgraph-Windows-x64-Setup-0.0.1.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru -Wait
 if ($setup.ExitCode -ne 0) { throw "Setup failed ($($setup.ExitCode))." }
 Expect '0.0.1'
 $bad = New-Feed

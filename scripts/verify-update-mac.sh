@@ -1,21 +1,32 @@
 #!/bin/sh
 # Update an older build to the one in dist/, then try to fool it.
-# Needs `make mac` and `scripts/release.sh --local` first. Nothing outside .build changes.
+# Needs `make mac` and `scripts/release.sh --local` first. Nothing outside .build and dist changes.
+#   scripts/verify-update-mac.sh          update to dist/feed
+#   scripts/verify-update-mac.sh --old    only build the older version, into dist/old
 set -eu
 root=$(CDPATH='' cd "$(dirname "$0")/.." && pwd -P)
 cd "$root"
-version=$(./scripts/version.sh)
+mkdir -p .build
 stage=$(mktemp -d "$root/.build/update.XXXXXXXX")
-old="$stage/old"
-mkdir -p "$old/.build" "$stage/Applications" "$stage/home"
-cp -R app assets scripts "$old/"
-ln -s "$root/.build/toolchain" "$old/.build/toolchain"
-"$old/scripts/version.sh" 0.0.1
+zip=dist/old/DAL-gitgraph-0.0.1.zip
+if [ "${1:-}" = --old ] || [ ! -s "$zip" ]; then
+    old="$stage/old"
+    mkdir -p "$old/.build" dist/old
+    cp -R app assets scripts "$old/"
+    ln -s "$root/.build/toolchain" "$old/.build/toolchain"
+    "$old/scripts/version.sh" 0.0.1
+    ditto dist/DAL-gitgraph.app "$old/DAL-gitgraph.app"
+    "$old/scripts/blood" build dal_gitgraph.main --release -o "$old/DAL-gitgraph.app/Contents/MacOS/DAL-gitgraph"
+    cp "$old/assets/Info.plist" "$old/DAL-gitgraph.app/Contents/"
+    codesign --force --sign - --timestamp=none "$old/DAL-gitgraph.app"
+    ditto -c -k --keepParent --norsrc "$old/DAL-gitgraph.app" "$zip"
+fi
+if [ "${1:-}" = --old ]; then exit 0; fi
+version=$(jq -r .version dist/feed/update.json)
 app="$stage/Applications/DAL-gitgraph.app"
-ditto dist/DAL-gitgraph.app "$app"
-"$old/scripts/blood" build dal_gitgraph.main --release -o "$app/Contents/MacOS/DAL-gitgraph"
-cp "$old/assets/Info.plist" "$app/Contents/"
-codesign --force --sign - --timestamp=none "$app"
+mkdir -p "$stage/Applications" "$stage/home" "$stage/new"
+ditto -x -k "$zip" "$stage/Applications"
+ditto -x -k dist/feed/DAL-gitgraph-macOS-arm64.zip "$stage/new"
 ditto "$app" "$stage/original.app"
 exe="$app/Contents/MacOS/DAL-gitgraph"
 export HOME="$stage/home"
@@ -36,7 +47,7 @@ fresh; chmod 555 "$stage/Applications"; refuse 'a folder it cannot write to'; ch
 "$exe" --self-update --update-feed dist/feed
 expect "$version"
 codesign --verify --deep --strict "$app"
-cmp "$exe" dist/DAL-gitgraph.app/Contents/MacOS/DAL-gitgraph
+cmp "$exe" "$stage/new/DAL-gitgraph.app/Contents/MacOS/DAL-gitgraph"
 "$exe" --self-update --update-feed dist/feed | grep -q 'is up to date'
 
 # Again through the window: it presses its own button, closes, and the new version opens.

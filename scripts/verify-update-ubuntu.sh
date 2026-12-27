@@ -1,13 +1,12 @@
 #!/bin/sh
 # Update an older package to the one in dist/feed inside a clean Ubuntu container.
 #   scripts/verify-update-ubuntu.sh amd64
+#   scripts/verify-update-ubuntu.sh amd64 --old    only build the older version, into dist/old
 # Needs Docker, and the signed files from `scripts/release.sh --local` in dist/feed.
 set -eu
 root=$(CDPATH='' cd "$(dirname "$0")/.." && pwd -P)
 cd "$root"
 arch=${1:?Choose amd64 or arm64.}
-version=$(./scripts/version.sh)
-test -s "dist/feed/dal-gitgraph_${version}_$arch.deb"
 old="dist/old/dal-gitgraph_0.0.1_$arch.deb"
 if [ ! -s "$old" ]; then
     mkdir -p .build
@@ -18,6 +17,9 @@ if [ ! -s "$old" ]; then
     mkdir -p dist/old
     cp "$stage/dist/dal-gitgraph_0.0.1_$arch.deb" "$old"
 fi
+if [ "${2:-}" = --old ]; then exit 0; fi
+version=$(jq -r .version dist/feed/update.json)
+test -s "dist/feed/dal-gitgraph_${version}_$arch.deb"
 docker run --rm --platform "linux/$arch" -v "$root/dist:/dist:ro" -e version="$version" -e arch="$arch" ubuntu:24.04 sh -euc '
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq

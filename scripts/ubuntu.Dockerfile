@@ -22,7 +22,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     /out/*.deb xvfb xauth weston && rm -rf /var/lib/apt/lists/*
 COPY scripts/verify-ubuntu.sh scripts/sample.sh /src/scripts/
 USER ubuntu
-RUN /src/scripts/verify-ubuntu.sh
+ARG LIMIT=90
+RUN LIMIT="$LIMIT" /src/scripts/verify-ubuntu.sh
 
 FROM scratch AS package
 COPY --from=verify /out/ /

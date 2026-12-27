@@ -1,6 +1,8 @@
 #!/bin/sh
 # Run as an unprivileged user in a clean Ubuntu image with the .deb installed.
 set -eu
+# Seconds for each launch. An emulated processor needs far more: make ubuntu LIMIT=1200.
+limit=${LIMIT:-90}
 root=$(CDPATH='' cd "$(dirname "$0")/.." && pwd -P)
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
@@ -30,10 +32,11 @@ git -C "$repo" show-ref >"$scratch/refs"
 render() {
     name=$1
     shift
-    timeout 90 "$exe" "$@" --width 1024 --height 674 --headless-render "$scratch/$name.png" --frames 1 >"$scratch/$name.log"
+    began=$(date +%s)
+    timeout "$limit" "$exe" "$@" --width 1024 --height 674 --headless-render "$scratch/$name.png" --frames 1 >"$scratch/$name.log"
     test -s "$scratch/$name.png"
     grep -q 'saved PNG: .* (ok)' "$scratch/$name.log"
-    printf 'Rendered %s\n' "$name"
+    printf 'Rendered %s after %s s\n' "$name" "$(($(date +%s) - began))"
 }
 render welcome
 render history --repo "$repo/../Guide" --repo "$repo"
@@ -43,7 +46,7 @@ render menu --repo "$repo" --panel remote
 render settings --repo "$repo" --panel settings
 render split --repo "$repo" --commit 1 --panel split
 render shortcuts --repo "$repo" --panel help
-xvfb-run -a timeout 90 "$exe" --repo "$repo" --smoke-window --width 940 --height 590
+xvfb-run -a timeout "$limit" "$exe" --repo "$repo" --smoke-window --width 940 --height 590
 echo 'X11 window passed.'
 # Use a standalone Wayland compositor, with no X display to fall back to.
 unset DISPLAY
@@ -58,7 +61,7 @@ until [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]; do
     if [ "$n" -ge 150 ]; then cat "$scratch/weston.log"; exit 1; fi
     sleep 0.1
 done
-timeout 90 "$exe" --repo "$repo" --smoke-window --width 940 --height 590
+timeout "$limit" "$exe" --repo "$repo" --smoke-window --width 940 --height 590
 echo 'Wayland window passed.'
 git -C "$repo" status -z --porcelain=v2 >"$scratch/after"
 git -C "$repo" show-ref >"$scratch/refs-after"

@@ -58,7 +58,7 @@ trap 'kill "$weston_pid" 2>/dev/null || true; wait "$weston_pid" 2>/dev/null || 
 n=0
 until [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]; do
     n=$((n+1))
-    if [ "$n" -ge 150 ]; then cat "$scratch/weston.log"; exit 1; fi
+    if [ "$n" -ge "$((limit * 2))" ]; then cat "$scratch/weston.log"; exit 1; fi
     sleep 0.1
 done
 timeout "$limit" "$exe" --repo "$repo" --smoke-window --width 940 --height 590

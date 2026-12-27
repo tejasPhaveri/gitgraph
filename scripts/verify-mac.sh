@@ -19,7 +19,7 @@ for key in CFBundleName CFBundleDisplayName CFBundleExecutable CFBundleIconFile;
 done
 test -s "$app/Contents/Resources/DAL-gitgraph.icns"
 codesign --verify --strict --deep --verbose=2 "$app"
-lipo -verify_arch arm64 "$exe"
+lipo "$exe" -verify_arch arm64
 cmp "$exe" "$root/dist/DAL-gitgraph.app/Contents/MacOS/DAL-gitgraph"
 otool -L "$exe" | awk 'NR > 1 && $1 !~ /^\/(usr\/lib|System\/Library)\// { print "Unexpected dependency", $1; bad = 1 } END { exit bad }'
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null

@@ -16,6 +16,7 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 SetupIconFile={#Stage}\DAL-gitgraph.ico
+UninstallDisplayName=DAL-gitgraph
 UninstallDisplayIcon={app}\DAL-gitgraph.ico
 OutputDir={#Stage}
 OutputBaseFilename=DAL-gitgraph-Windows-x64-Setup

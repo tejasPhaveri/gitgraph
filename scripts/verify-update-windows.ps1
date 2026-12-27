@@ -16,7 +16,7 @@ function Expect([string] $wanted) {
     if ($found -ne "DAL-gitgraph $wanted") { throw "Expected version $wanted but found '$found'." }
 }
 function Start-App([string[]] $arguments) {
-    $p = Start-Process $exe -ArgumentList $arguments -PassThru -RedirectStandardError (Join-Path $env:TEMP 'dal-error.txt')
+    $p = Start-Process $exe -ArgumentList $arguments -PassThru -RedirectStandardError (Join-Path $env:TEMP 'dal-error.txt') -RedirectStandardOutput (Join-Path $env:TEMP 'dal-output.txt')
     if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "The app did not exit: $arguments" }
     $p.ExitCode
 }
@@ -55,7 +55,7 @@ Start-Sleep 1
 if ((Get-FileHash $exe).Hash -ne (Get-FileHash (Join-Path $feed 'DAL-gitgraph-Windows-x64.exe')).Hash) { throw 'The installed program differs from the update.' }
 if ((Start-App @('--self-update', '--update-feed', "`"$feed`"")) -ne 0) { throw 'The updated app could not check again.' }
 if (Test-Path "$exe.old") { throw 'The old version was left behind.' }
-$shown = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\DAL-gitgraph_is1').DisplayVersion
-if ($shown -ne $version) { throw "Windows Settings still shows version $shown." }
+$entry = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\DAL-gitgraph_is1'
+if ($entry.DisplayVersion -ne $version -or $entry.DisplayName -ne 'DAL-gitgraph') { throw "Windows Settings shows $($entry.DisplayName) $($entry.DisplayVersion)." }
 Start-Process (Join-Path $folder 'unins000.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait
 Write-Output "Updated 0.0.1 to $version, reopened it, and uninstalled it."

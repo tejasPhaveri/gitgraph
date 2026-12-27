@@ -405,7 +405,10 @@ fn process_updates(g: Git, orders: std.sync.Channel<Order>, news: std.sync.Chann
 }
 
 fn say(text: str) -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.write_out(std.bytes.of_str("$text\n").view_of()) catch { std.sys.IoError { .. } => return 1 }
+    // A Windows program started from a window has nowhere to print. That is not a failure.
+    std.sys.Stdio.write_out(std.bytes.of_str("$text\n").view_of()) catch {
+        std.sys.IoError { .. } => return if std.os.target() is .Windows { 0 } else { 1 }
+    }
     0
 }
 

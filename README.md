@@ -148,9 +148,12 @@ The script downloads the pinned compiler and verifies its checksum. It runs chec
 
 ## Release
 
-1. Set the version with `scripts/version.sh 1.2.3` and commit.
-2. Build that commit on each system: `make mac source` on a Mac, `make ubuntu` for `amd64` and `arm64` on Linux, and `scripts/build-windows.ps1` on Windows. Copy the packages into `dist` on the Mac.
-3. Run `scripts/release.sh --local` to sign them into `dist/feed`. Test the update from an older build with `scripts/verify-update-mac.sh`, `scripts/verify-update-ubuntu.sh` and `scripts/verify-update-windows.ps1`.
-4. Run `scripts/release.sh NOTES.md` to upload a draft, then `scripts/release.sh --publish`. Installed apps offer the update within an hour.
+GitHub builds, signs and publishes every release. To make one:
 
-The signing key is in the login keychain of the Mac that makes releases, as **DAL-gitgraph update signing key**. Keep a backup somewhere safe and never commit it. Installed apps trust only this key, so without it they can't update and everyone has to install by hand again.
+1. In a pull request, set the version with `scripts/version.sh 1.2.3` and describe it in `docs/releases/1.2.3.md`.
+2. Merge it. [The release workflow](.github/workflows/release.yml) builds and tests that commit on macOS, Windows and both Linux processors, then waits.
+3. The release owner opens the run and chooses **Review deployments**, `release`, **Approve and deploy**. The workflow signs the packages, updates an older build to them on every system, and publishes. Installed apps offer the update within an hour.
+
+Pull requests run the same builds and tests, and update an older build to the published release. They never see the signing key.
+
+Installed apps trust one signing key. It is the `UPDATE_SIGNING_KEY` secret of the `release` environment, which only gives it to `main` after the release owner approves. The release owner also keeps a copy, since GitHub can't show a secret again. Never commit it. If it is lost, installed apps can't update and everyone has to install by hand again.

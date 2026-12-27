@@ -1,0 +1,198 @@
+# Pull requests are built and tested on every system. When a new version reaches main, the
+# same builds wait for the release owner's approval, are signed, tested as an update and
+# published. Only GitHub's own actions are used, and the signing job uses none at all.
+name: Release
+on:
+  pull_request:
+    paths-ignore: ['README.md', 'docs/*.png']
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  plan:
+    name: Check the version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      release: ${{ steps.plan.outputs.release }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - id: plan
+        run: ./scripts/plan-release.sh | tee -a "$GITHUB_OUTPUT"
+
+  mac:
+    name: Build for macOS
+    needs: plan
+    if: github.event_name == 'pull_request' || needs.plan.outputs.release == 'true'
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: make mac source
+      - run: make verify
+      - run: ./scripts/verify-update-mac.sh --old
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: packages-mac, path: dist/*.zip, if-no-files-found: error }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: old-mac, path: dist/old/*, if-no-files-found: error }
+
+  linux:
+    name: Build for Linux (${{ matrix.arch }})
+    needs: plan
+    if: github.event_name == 'pull_request' || needs.plan.outputs.release == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: make ubuntu ARCH=${{ matrix.arch }}
+      - run: ./scripts/verify-update-ubuntu.sh ${{ matrix.arch }} --old
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'packages-${{ matrix.arch }}', path: dist/*.deb, if-no-files-found: error }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'old-${{ matrix.arch }}', path: dist/old/*, if-no-files-found: error }
+
+  windows:
+    name: Build for Windows
+    needs: plan
+    if: github.event_name == 'pull_request' || needs.plan.outputs.release == 'true'
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') { Set-Item "env:$($Matches[1])" $Matches[2] }
+          }
+          ./scripts/build-windows.ps1
+          ./scripts/build-windows.ps1 -Version 0.0.1
+          New-Item -Force -ItemType Directory dist\old | Out-Null
+          Move-Item dist\*-0.0.1.exe dist\old
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: packages-windows, path: dist/*.exe, if-no-files-found: error }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: old-windows, path: dist/old/*, if-no-files-found: error }
+
+  # The only job that can read the key. The `release` environment gives it out on main alone,
+  # and only after the release owner approves.
+  sign:
+    name: Sign
+    needs: [plan, mac, linux, windows]
+    if: github.ref == 'refs/heads/main' && needs.plan.outputs.release == 'true'
+    runs-on: macos-15
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      manifest: ${{ steps.sign.outputs.manifest }}
+      signature: ${{ steps.sign.outputs.signature }}
+    steps:
+      - name: Get this commit and its packages
+        run: |
+          gh auth setup-git
+          git init -q .
+          git fetch -q --depth 1 "https://github.com/$GH_REPO.git" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          gh run download "$GITHUB_RUN_ID" --pattern 'packages-*' --dir .build/packages
+          mkdir -p dist
+          mv .build/packages/*/* dist/
+      - name: Sign the update
+        id: sign
+        env:
+          SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          ./scripts/release.sh --sign
+          cat dist/feed/update.json
+          echo "manifest=$(base64 <dist/feed/update.json | tr -d '\n')" >>"$GITHUB_OUTPUT"
+          echo "signature=$(cat dist/feed/update.json.sig)" >>"$GITHUB_OUTPUT"
+
+  # Update version 0.0.1 of this code on every system: to the new release before it is
+  # published, or in a pull request to the release people have now.
+  update:
+    name: Update on ${{ matrix.system }}
+    needs: [plan, mac, linux, windows, sign]
+    if: >-
+      !cancelled() && needs.mac.result == 'success' && needs.linux.result == 'success' && needs.windows.result == 'success'
+      && (needs.sign.result == 'success' || github.event_name == 'pull_request')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: mac, runner: macos-15 }
+          - { system: amd64, runner: ubuntu-24.04 }
+          - { system: arm64, runner: ubuntu-24.04-arm }
+          - { system: windows, runner: windows-2022 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: 'old-${{ matrix.system }}', path: dist/old }
+      - name: Get the published release
+        if: needs.sign.result != 'success'
+        shell: bash
+        run: gh release download --pattern '*' --dir dist/feed
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.sign.result == 'success'
+        with: { pattern: packages-*, path: dist/feed, merge-multiple: true }
+      - name: Add the signature
+        if: needs.sign.result == 'success'
+        shell: bash
+        env:
+          MANIFEST: ${{ needs.sign.outputs.manifest }}
+          SIGNATURE: ${{ needs.sign.outputs.signature }}
+        run: |
+          printf %s "$MANIFEST" | base64 --decode >dist/feed/update.json
+          printf '%s\n' "$SIGNATURE" >dist/feed/update.json.sig
+      - if: matrix.system == 'mac'
+        run: ./scripts/verify-update-mac.sh
+      - if: matrix.system == 'amd64' || matrix.system == 'arm64'
+        run: ./scripts/verify-update-ubuntu.sh ${{ matrix.system }}
+      - if: matrix.system == 'windows'
+        shell: pwsh
+        run: ./scripts/verify-update-windows.ps1
+
+  publish:
+    name: Publish
+    needs: [plan, sign, update]
+    if: "!cancelled() && needs.sign.result == 'success' && needs.update.result == 'success'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: packages-*, path: dist/feed, merge-multiple: true }
+      - env:
+          MANIFEST: ${{ needs.sign.outputs.manifest }}
+          SIGNATURE: ${{ needs.sign.outputs.signature }}
+        run: |
+          printf %s "$MANIFEST" | base64 --decode >dist/feed/update.json
+          printf '%s\n' "$SIGNATURE" >dist/feed/update.json.sig
+          ./scripts/release.sh --draft
+          ./scripts/release.sh --publish

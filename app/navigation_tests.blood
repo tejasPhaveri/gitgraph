@@ -9,53 +9,65 @@ fn visit(mut w: ui.Scene<Msg>, mut s: State, id: ui.Id) {
     present(mut w, s)
 }
 
-test "compact navigation shows search only on request and escape restores unfiltered history" {
+test "search finds commits by either hash length, author, date and message" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-find")?
         defer tmp.close_quiet()
         let g = git_host()
         let root = tmp.path()
         test_repo(g, root)?
-        let _ = execute(g, root, ["commit", "--allow-empty", "-m", "First"])?
+        // The date sits at noon, so no time zone moves it to another year.
+        let old = git_host()
+        old.env.push("GIT_AUTHOR_DATE=2021-03-09T12:00:00Z")
+        old.env.push("GIT_COMMITTER_DATE=2021-03-09T12:00:00Z")
+        let _ = execute(old, root, ["commit", "--allow-empty", "-m", "First", "--author", "Ada Byron <ada@example.invalid>"])?
         let _ = execute(g, root, ["commit", "--allow-empty", "-m", "Second"])?
+        let _ = execute(g, root, ["tag", "launch", "HEAD~1"])?
         let s = boot(g, Launch { paths: [root.clone()] }, Session {})
         let w = ui.Scene.open<Msg>(4096, 940.0, 590.0)
         w.prefer(.Instant)
         present(mut w, s)
-        let nav = nav_bar()
-        let tools = nav.child("tools")
+        let tools = nav_bar().child("tools")
         let field = tools.child("find").child("query")
-        let graph = area().child("main").child("history").child("split").child("commits")
         assert w.rect_of(field).is_none()
+        tell(mut s, .Select(s.projects[0].repo.oid.clone()))
+        settle(g, mut s)
+        present(mut w, s)
         click(mut w, mut s, tools.child("search"))
         assert s.projects[0].finding && w.rect_of(field).is_some()
         send_input(mut w, mut s, .Commit { text: "First" })
+        settle(g, mut s)
         present(mut w, s)
-        assert s.projects[0].search == "First"
-        let list = graph.child("graph-$root--first").child("commit")
-        assert w.rect_of(list.index(1)).is_some() && w.rect_of(list.index(0)).is_none()
+        assert w.rect_of(rows(s).index(0)).is_some() && w.rect_of(rows(s).index(1)).is_none()
+        // The commit that was open is not one of the results.
+        assert s.projects[0].detail.oid.is_empty() && w.rect_of(graph(s).child("details")).is_none()
+        let first = s.projects[0].repo.log[1].oid.clone()
+        for query in [first.clone(), first[0..8].clone(), std.text.upper(first[0..8]), "ada by", "2021-03-09", "9 mar 2021", "launch", "  first  "] {
+            tell(mut s, .Input(.Search, query.clone()))
+            settle(g, mut s)
+            assert s.projects[0].found.len() == 1 && s.projects[0].found[0].oid == first
+        }
+        // A row found by search still carries its branch and tag names.
+        assert s.projects[0].found[0].labels.len() == 1
+        tell(mut s, .Input(.Search, "nothing like this"))
+        settle(g, mut s)
+        assert s.projects[0].found.is_empty() && !s.busy()
         send_input(mut w, mut s, .Key { key: .Escape })
         present(mut w, s)
         assert !s.projects[0].finding && s.projects[0].search.is_empty() && w.rect_of(field).is_none()
-        let head = graph.child("graph-$root--").child("commit").index(0)
-        assert w.rect_of(head.child("more")).is_none()
-        visit(mut w, mut s, head)
-        click(mut w, mut s, head.child("more"))
-        assert s.panel == Panel.Commit && s.selected_oid == s.projects[0].repo.oid
-        click(mut w, mut s, sheet().child("header").child("close"))
-        click(mut w, mut s, nav.child("trees"))
-        send_input(mut w, mut s, .Key { key: .Char { ch: 'f' }, mods: .{ cmd: true } })
-        present(mut w, s)
-        assert s.projects[0].page == Page.History && w.rect_of(field).is_some()
-        send_input(mut w, mut s, .Commit { text: "Second" })
-        present(mut w, s)
-        assert s.projects[0].search == "Second"
-        click(mut w, mut s, tools.child("find").child("clear"))
-        assert s.projects[0].search.is_empty() && w.rect_of(field).is_none()
+        assert w.rect_of(rows(s).index(1)).is_some()
+        // The loaded page is only the start of what a search covers.
+        s.projects[0].limit = 1
+        refresh(mut s)
+        settle(g, mut s)
+        assert s.projects[0].repo.log.len() == 1 && s.projects[0].repo.more
+        tell(mut s, .Input(.Search, "First"))
+        settle(g, mut s)
+        assert s.projects[0].found.len() == 1
     }
 }
 
-test "one branch chooser searches tags and local branches and allows clearing an explicit scope" {
+test "the branches dropdown filters names, takes several choices and shows all again" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-choose")?
         defer tmp.close_quiet()
@@ -63,42 +75,233 @@ test "one branch chooser searches tags and local branches and allows clearing an
         let root = tmp.path()
         test_repo(g, root)?
         let _ = execute(g, root, ["commit", "--allow-empty", "-m", "Base"])?
-        let _ = execute(g, root, ["tag", "launch-one"])?
         let _ = execute(g, root, ["branch", "launch-docs"])?
+        let _ = execute(g, root, ["commit", "--allow-empty", "-m", "Middle"])?
+        let _ = execute(g, root, ["branch", "launch-site"])?
         let _ = execute(g, root, ["commit", "--allow-empty", "-m", "Later"])?
         let s = boot(g, Launch { paths: [root.clone()] }, Session {})
-        let w = ui.Scene.open<Msg>(4096, 940.0, 590.0)
+        let w = ui.Scene.open<Msg>(4096, 1300.0, 814.0)
         w.prefer(.Instant)
         present(mut w, s)
-        click(mut w, mut s, tab_strip().child("branch"))
-        assert s.panel == Panel.Branches
+        let field = nav_bar().child("tools").child("scope")
+        click(mut w, mut s, field)
+        let anchor = w.rect_of(field) ?? ui.Rect.zero()
+        let drop = w.rect_of(menu()) ?? ui.Rect.zero()
+        assert s.panel == Panel.Branches && drop.x == anchor.x && drop.y == anchor.y + anchor.h + 1.0 && drop.w == anchor.w
         send_input(mut w, mut s, .Commit { text: "launch" })
         present(mut w, s)
         assert s.find_ref == "launch"
-        let list = sheet().child("content").child("matches-launch")
-        let tag: u64 = 0
+        let list = menu().child("list-launch")
         for i in 0..s.projects[0].repo.refs.len() {
             let ref = s.projects[0].repo.refs[i]
-            assert w.rect_of(list.child("result-$i")).is_some() == ref.name.starts_with("launch")
-            if ref.kind == RefKind.Tag { tag = i }
+            assert w.rect_of(list.child("ref-$i")).is_some() == ref.name.starts_with("launch")
+            if !ref.name.starts_with("launch") { continue }
+            click(mut w, mut s, list.child("ref-$i"))
+            settle(g, mut s)
+            present(mut w, s)
+            assert s.panel == Panel.Branches
         }
-        click(mut w, mut s, list.child("result-$tag"))
-        assert s.panel == Panel.Branch
-        click(mut w, mut s, sheet().child("items").child("history"))
-        settle(g, mut s)
-        assert s.projects[0].filter == "refs/tags/launch-one" && s.projects[0].repo.log.len() == 1
+        assert s.projects[0].scope.refs.len() == 2 && s.projects[0].repo.log.len() == 2
+        tell(mut s, .Input(.Filter, ""))
         present(mut w, s)
-        let reset = nav_bar().child("tools").child("reset")
-        click(mut w, mut s, reset)
+        click(mut w, mut s, menu().child("list-").child("all"))
         settle(g, mut s)
-        present(mut w, s)
-        assert s.projects[0].repo.log.len() == 2 && w.rect_of(reset).is_none()
-        click(mut w, mut s, tab_strip().child("options"))
-        let items = sheet().child("items")
-        assert s.panel == Panel.Repository && w.rect_of(items.child("fetch")).is_none()
-        assert w.rect_of(items.child("stashes")).is_none()
-        click(mut w, mut s, items.child("refresh"))
+        assert s.projects[0].scope.refs.is_empty() && s.projects[0].repo.log.len() == 3
+        send_input(mut w, mut s, .Key { key: .Escape })
         assert s.panel == Panel.None
+    }
+}
+
+test "the authors dropdown narrows history to the chosen people" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-people")?
+        defer tmp.close_quiet()
+        let g = git_host()
+        let root = tmp.path()
+        test_repo(g, root)?
+        for who in ["Ada", "Ada Byron", "R. [Bot]*", "Ada"] {
+            let _ = execute(g, root, ["commit", "--allow-empty", "-m", "By $who", "--author", "$who <a@example.invalid>"])?
+        }
+        let s = boot(g, Launch { paths: [root.clone()] }, Session {})
+        let w = ui.Scene.open<Msg>(4096, 1300.0, 814.0)
+        w.prefer(.Instant)
+        present(mut w, s)
+        click(mut w, mut s, nav_bar().child("tools").child("people"))
+        assert s.panel == Panel.Authors
         settle(g, mut s)
+        present(mut w, s)
+        assert s.projects[0].authors[0] == Author { name: "Ada", count: 2 }
+        // One name doesn't take in a longer one that starts the same way.
+        click(mut w, mut s, menu().child("list-").child("author-0"))
+        settle(g, mut s)
+        assert s.projects[0].repo.log.len() == 2
+        tell(mut s, .ToggleAuthor("R. [Bot]*"))
+        settle(g, mut s)
+        assert s.projects[0].repo.log.len() == 3
+        tell(mut s, .AllAuthors)
+        settle(g, mut s)
+        assert s.projects[0].repo.log.len() == 4
+    }
+}
+
+fn titles(s: State) -> str {
+    let text = ""
+    for it in branch_items(s, s.projects[0]) { text.push("${it.title}|") }
+    text
+}
+
+test "a branch's menu checks it out, scopes the graph and starts a pull request" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-branch")?
+        defer tmp.close_quiet()
+        let g = git_host()
+        let root = tmp.path()
+        test_repo(g, root)?
+        let _ = execute(g, root, ["commit", "--allow-empty", "-m", "First"])?
+        let _ = execute(g, root, ["remote", "add", "origin", "git@github.example.invalid:team/app.git"])?
+        let _ = execute(g, root, ["update-ref", "refs/remotes/origin/main", "HEAD"])?
+        let _ = execute(g, root, ["update-ref", "refs/remotes/origin/feature/x", "HEAD"])?
+        let _ = execute(g, root, ["branch", "topic"])?
+        let s = boot(g, Launch { paths: [root.clone()] }, Session {})
+        let w = ui.Scene.open<Msg>(4096, 1300.0, 814.0)
+        w.prefer(.Instant)
+        present(mut w, s)
+        click(mut w, mut s, rows(s).index(0).child("desc").child("label"))
+        assert s.panel == Panel.BranchMenu && s.projects[0].repo.refs[s.selected_ref].name == "main" && !s.busy()
+        assert titles(s) == "Rename Branch…|Push Branch…||Create Pull Request…||Select in Branches Dropdown||Copy Branch Name to Clipboard|"
+        for i in 0..s.projects[0].repo.refs.len() {
+            if s.projects[0].repo.refs[i].name == "origin/feature/x" { tell(mut s, .BranchMenu(i, Spot {})) }
+        }
+        for name in ["Checkout Branch", "Delete Remote Branch…", "Merge into current branch…", "Pull into current branch…",
+            "Create Pull Request…", "Select in Branches Dropdown", "Copy Branch Name to Clipboard"] { assert titles(s).contains(name) }
+        // A second Escape-free click elsewhere only closes the menu.
+        send_input(mut w, mut s, .Move { x: 1200.0, y: 780.0 })
+        present(mut w, s)
+        send_input(mut w, mut s, .Down { x: 1200.0, y: 780.0 })
+        send_input(mut w, mut s, .Up { x: 1200.0, y: 780.0 })
+        assert s.panel == Panel.None && !s.busy()
+        tell(mut s, .ToggleRef("refs/remotes/origin/feature/x"))
+        settle(g, mut s)
+        assert titles(s).contains("Unselect in Branches Dropdown")
+        tell(mut s, .Checkout(s.selected_ref))
+        assert s.panel == Panel.Form && s.draft.verb == Verb.Track && s.name == "feature/x"
+        tell(mut s, .Escape)
+        for i in 0..s.projects[0].repo.refs.len() {
+            if s.projects[0].repo.refs[i].name == "topic" { tell(mut s, .Checkout(i)); break }
+        }
+        settle(g, mut s)
+        assert status(g, root)?.branch == "topic"
+        // The saved destination is where the next pull request goes.
+        set_destination(mut s, root, "release")
+        tell(mut s, .Start(.OpenPull, "refs/heads/topic"))
+        assert s.panel == Panel.Form && s.base == "release" && s.name == "First"
+        assert s.draft.head == "topic" && s.draft.publish == "topic" && s.draft.remote == "origin"
+        tell(mut s, .Escape)
+        tell(mut s, .Start(.OpenPull, "refs/remotes/origin/feature/x"))
+        assert s.draft.head == "feature/x" && s.draft.publish.is_empty()
+    }
+}
+
+test "columns hide from the header menu, resize by dragging and stay that way" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-columns")?
+        defer tmp.close_quiet()
+        let g = git_host()
+        let root = tmp.path()
+        test_repo(g, root)?
+        let _ = execute(g, root, ["commit", "--allow-empty", "-m", "First"])?
+        let _ = execute(g, root, ["update-ref", "refs/remotes/origin/main", "HEAD"])?
+        let s = boot(g, Launch { paths: [root.clone()] }, Session {})
+        let w = ui.Scene.open<Msg>(4096, 1300.0, 814.0)
+        w.prefer(.Instant)
+        present(mut w, s)
+        let head = table().child("columns")
+        let before = w.rect_of(head.child("Description")) ?? ui.Rect.zero()
+        let grip = w.rect_of(head.child("Description").child("grip")) ?? ui.Rect.zero()
+        let y = grip.y + 10.0
+        send_input(mut w, mut s, .Move { x: grip.x + 4.0, y })
+        send_input(mut w, mut s, .Down { x: grip.x + 4.0, y })
+        send_input(mut w, mut s, .Move { x: grip.x - 20.0, y })
+        present(mut w, s)
+        send_input(mut w, mut s, .Move { x: grip.x - 46.0, y })
+        send_input(mut w, mut s, .Up { x: grip.x - 46.0, y })
+        present(mut w, s)
+        let after = w.rect_of(head.child("Description")) ?? ui.Rect.zero()
+        assert after.w == before.w - 50.0 && s.layout.date == 180.0 && s.persist
+        tell(mut s, .Drop(.ColumnMenu, Spot { x: 700.0, y: 80.0 }))
+        present(mut w, s)
+        click(mut w, mut s, menu().index(2))
+        assert s.layout.hide_author && s.panel == Panel.ColumnMenu
+        assert w.rect_of(head.child("Author")).is_none() && w.rect_of(rows(s).index(0).child("author")).is_none()
+        let file = tmp.join("session.json")?
+        save_session(file, s.session())?
+        assert load_session(file).layout == s.layout
+        tell(mut s, .ResetColumns)
+        assert s.layout == Layout {}
+        // The checkbox hides remote names without changing which commits show.
+        present(mut w, s)
+        assert s.projects[0].repo.log[0].labels.len() == 2
+        click(mut w, mut s, nav_bar().child("tools").child("remotes"))
+        settle(g, mut s)
+        assert s.projects[0].scope.hide_remotes && s.projects[0].repo.log[0].labels.len() == 1
+    }
+}
+
+test "column widths fit the window and dragging never swallows a neighbour" {
+    for width in [940.0f32, 1300.0, 2400.0] {
+        for l in [Layout {}, Layout { graph: 900.0, date: 600.0, author: 500.0, commit: 400.0 }, Layout { hide_graph: true, hide_commit: true }] {
+            let c = columns(width, 40, l)
+            assert std.f32.abs(c.total() - width) < 0.01 && c.subject >= SUBJECT - 0.01
+            assert !l.hide_graph || c.graph == 0.0
+        }
+    }
+    let l = Layout {}
+    let from = columns(1300.0, 3, l)
+    drag_column(mut l, from, .Date, -5000.0)
+    let small = columns(1300.0, 3, l)
+    assert small.date == NARROW && small.author == from.author + from.date - NARROW
+    drag_column(mut l, small, .Graph, 5000.0)
+    assert columns(1300.0, 3, l).subject == SUBJECT
+}
+
+test "settings save one global identity and one destination for each repository" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-settings")?
+        defer tmp.close_quiet()
+        let root = tmp.join("app")?
+        std.sys.Fs.make_dir_all(root)?
+        let g = git_host()
+        // Never touch the configuration of whoever runs this test.
+        let config = tmp.join("global.gitconfig")?
+        let env = [e.clone() for e in g.env if !e.starts_with("GIT_CONFIG_GLOBAL=")]
+        env.push("GIT_CONFIG_GLOBAL=$config")
+        g.env = move env
+        test_repo(g, root)?
+        let _ = execute(g, root, ["commit", "--allow-empty", "-m", "First"])?
+        let s = boot(g, Launch { paths: [root.clone()] }, Session {})
+        let w = ui.Scene.open<Msg>(4096, 1300.0, 814.0)
+        w.prefer(.Instant)
+        present(mut w, s)
+        click(mut w, mut s, nav_bar().child("tools").child("settings"))
+        settle(g, mut s)
+        present(mut w, s)
+        assert s.panel == Panel.Settings && s.identity == Identity {}
+        let form = sheet().child("content")
+        click(mut w, mut s, form.child("name"))
+        send_input(mut w, mut s, .Commit { text: "Mira Chen" })
+        click(mut w, mut s, form.child("email"))
+        send_input(mut w, mut s, .Commit { text: "mira@example.invalid" })
+        click(mut w, mut s, form.child("base").child("input"))
+        send_input(mut w, mut s, .Commit { text: "qa" })
+        present(mut w, s)
+        click(mut w, mut s, form.child("actions").child("save"))
+        settle(g, mut s)
+        assert s.panel == Panel.None && s.persist
+        assert std.sys.Fs.read_text(config)?.contains("mira@example.invalid")
+        assert read_identity(g, root) == Identity { name: "Mira Chen", email: "mira@example.invalid" }
+        assert s.destination(s.projects[0].repo) == "qa"
+        assert s.destination(Snapshot { root: "/elsewhere", default_branch: "main" }) == "main"
+        assert s.session().destinations.len() == 1
+        assert (try save_identity(g, root, Identity { name: "Mira", email: "nowhere" })).is_err()
     }
 }

@@ -1,5 +1,11 @@
 namespace dal_gitgraph
 
+/// Save everything in the working tree, as another Git client would.
+fn commit_all(g: Git, p: str, message: str) needs { std.sys.Process } fails { Problem } {
+    let _ = execute(g, p, ["add", "--all"])?
+    let _ = execute(g, p, ["commit", "-m", message.clone()])?
+}
+
 fn test_repo(g: Git, p: str) needs { std.sys.Process } fails { Problem } {
     let _ = execute(g, p, ["init", "-b", "main"])?
     let _ = execute(g, p, ["config", "user.name", "Test Author"])?
@@ -18,8 +24,8 @@ test "status tracks both sides, rename pairs, conflicts and literal filenames" {
     assert r.branch == "qa" && r.oid == "0123"
     assert r.upstream == "upstream/qa"
     assert r.ahead == 2 && r.behind == 4
-    assert r.changes.len() == 5 && r.unique_count() == 4
-    assert r.count(.Index) == 2 && r.count(.Work) == 3
+    assert r.changes.len() == 5 && r.changed_files == 4
+    assert r.staged == 2
     assert r.changes[0].path == " has spaces " && r.changes[1].side == Side.Work
     assert r.changes[2].source == "old name" && r.changes[2].path == "new\nname"
     assert r.changes[3].status == "U" && r.changes[3].path == "collision"
@@ -36,13 +42,38 @@ test "a merge and a shared parent form a continuous two-lane graph" {
         Commit { oid: "other" }
     ]
     assert connect(mut commits) == 2
-    assert !commits[0].incoming && commits[0].lane == 0
+    assert commits[0].lane == 0
     assert commits[0].edges.len() == 2 && commits[0].edges[1].to_lane == 1
-    assert commits[1].incoming && commits[1].lane == 1 && commits[1].edges.len() == 2
-    assert commits[2].incoming && commits[2].lane == 0
+    assert commits[1].lane == 1 && commits[1].edges.len() == 2
+    assert commits[2].lane == 0
     assert commits[2].edges[1].to_lane == commits[3].lane
-    assert commits[3].incoming && commits[3].edges.is_empty()
-    assert commits[4].lane == 0 && !commits[4].incoming
+    assert commits[3].edges.is_empty()
+    assert commits[4].lane == 0 && commits[4].color == 0
+}
+
+test "a branch tip takes the right edge even when a column further left is free" {
+    let commits: Vec<Commit> = [
+        Commit { oid: "a", parents: ["base"] },
+        Commit { oid: "b", parents: ["mid"] },
+        Commit { oid: "c", parents: ["base"] },
+        Commit { oid: "mid", parents: ["base"] },
+        Commit { oid: "late", parents: ["base"] },
+        Commit { oid: "base", parents: ["not loaded"] }
+    ]
+    let lanes = connect(mut commits)
+    let last: Vec<u64> = []
+    for i in 1..commits.len() {
+        // Each line enters a row in the column where it left the row before.
+        for e in commits[i].edges {
+            let arrives = e.from_lane == commits[i].lane
+            for before in commits[i - 1].edges { if before.to_lane == e.from_lane { arrives = true } }
+            assert arrives
+        }
+    }
+    for e in commits[3].edges { last.push(e.to_lane) }
+    for lane in last { assert lane < commits[4].lane }
+    assert commits[4].lane == 3 && lanes == 4
+    assert commits[5].edges.len() == 1 && commits[5].edges[0].to_lane == 0
 }
 
 test "empty, staged, dirty, merged, tagged, filtered, detached and linked repositories" {
@@ -54,7 +85,7 @@ test "empty, staged, dirty, merged, tagged, filtered, detached and linked reposi
         let g = git_host()
         std.sys.Fs.make_dir_all(path)?
         test_repo(g, path)?
-        let empty = read_repo(g, path, "", 100)?
+        let empty = read_repo(g, path, Scope {}, 100)?
         assert empty.log.is_empty() && empty.oid.is_empty() && empty.branch == "main"
         let note = std.path.join(path, "notes.txt")
         std.sys.write_text(note, "first\n")?
@@ -69,21 +100,27 @@ test "empty, staged, dirty, merged, tagged, filtered, detached and linked reposi
         std.sys.write_text(note, "second\n")?
         let _ = execute(g, path, ["add", "--", "notes.txt"])?
         std.sys.write_text(note, "third\n")?
-        let repo = read_repo(g, path, "", 100)?
+        let repo = read_repo(g, path, Scope {}, 100)?
         assert repo.log.len() == 3 && repo.log[0].parents.len() == 2
         assert repo.lanes == 2 && repo.refs.len() == 3
         let _ = execute(g, path, ["branch", "aaa-release"])?
-        let many = read_repo(g, path, "", 100)?
+        let many = read_repo(g, path, Scope {}, 100)?
         assert many.log[0].labels.len() == 2 && many.refs[many.log[0].labels[0]].name == "main"
         assert repo.log[2].labels.len() == 1 && repo.log[2].subject == "Initial state"
-        assert repo.log[1].author == "Test Author" && matches(repo, repo.log[1], "nav")
-        assert matches(repo, repo.log[2], "v1")
-        assert repo.changes.len() == 2 && repo.count(.Work) == 1
+        assert repo.log[1].author == "Test Author" && matches(repo.log[1], "nav")
+        assert repo.changes.len() == 2 && repo.staged == 1
         assert repo.trees.len() == 2 && repo.tree_for("feature") == wt
-        let feature = read_repo(g, path, "refs/heads/feature", 1)?
+        let _ = execute(g, path, ["update-ref", "refs/remotes/origin/main", "HEAD"])?
+        let lone = execute(g, path, ["commit-tree", "HEAD^{tree}", "-m", "Remote only"])?.trim()
+        let _ = execute(g, path, ["update-ref", "refs/remotes/origin/lone", lone])?
+        let all = read_repo(g, path, Scope {}, 100)?
+        let local = read_repo(g, path, Scope { hide_remotes: true }, 100)?
+        assert all.log.len() == 4 && local.log.len() == 3 && local.log[0].labels.len() == 2
+        let _ = execute(g, path, ["update-ref", "-d", "refs/remotes/origin/lone"])?
+        let feature = read_repo(g, path, Scope { refs: ["refs/heads/feature"] }, 1)?
         assert feature.more && feature.log.len() == 1 && feature.log[0].subject == "Add navigation"
         let _ = execute(g, wt, ["switch", "--detach", "v1"])?
-        let detached = read_repo(g, wt, "", 100)?
+        let detached = read_repo(g, wt, Scope {}, 100)?
         assert detached.branch.is_empty() && detached.oid == repo.log[2].oid
     }
 }

@@ -9,4 +9,10 @@ Package {
         Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
         Dep { name: "ui.tokens", source: .Blood }
     ]
+    ffi: Ffi {
+        symbols: ["dal_context_*"]
+        macos: Link { c_sources: ["native/context_mac.m", "native/text_mac.m"], c_flags: ["-fobjc-arc"], frameworks: ["AppKit", "CoreGraphics"] }
+        linux: Link { c_sources: ["native/context_other.c"] }
+        windows: Link { c_sources: ["native/context_other.c"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+    }
 }

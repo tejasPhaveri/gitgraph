@@ -4,8 +4,10 @@ namespace dal_gitgraph
 // Draw the unlabeled actions with the same vector primitives as the graph.
 fn linux_drawn_icon(symbol: str) -> bool {
     match symbol {
-        "magnifyingglass" | "doc.text.magnifyingglass" | "arrow.triangle.branch" |
-        "return" | "doc.on.doc" | "folder" | "plus" | "minus" => true
+        "magnifyingglass" | "arrow.triangle.branch" |
+        "return" | "doc.on.doc" | "folder" | "plus" | "minus" | "arrow.clockwise" |
+        "gearshape.fill" | "icloud.and.arrow.down" |
+        "arrow.triangle.pull" | "arrow.triangle.merge" | "doc.fill" | "folder.fill" => true
         _ => false
     }
 }
@@ -15,7 +17,7 @@ fn draw_linux_icon(mut v: ui.View<Msg>, key: str, symbol: str, rgb: u32, size: f
         let u = size / 20.0
         let stroke = pen(rgb, std.num.max(1.25, 1.75 * u))
         match symbol {
-            "magnifyingglass" | "doc.text.magnifyingglass" => {
+            "magnifyingglass" => {
                 c.arc(pt(8.5*u, 8.5*u), 5.8*u, 0.0, 6.283185, stroke)
                 c.line(pt(13.0*u, 13.0*u), pt(17.4*u, 17.4*u), stroke)
             }
@@ -25,6 +27,25 @@ fn draw_linux_icon(mut v: ui.View<Msg>, key: str, symbol: str, rgb: u32, size: f
                 c.arc(pt(5.0*u, 4.0*u), 2.0*u, 0.0, 6.283185, stroke)
                 c.arc(pt(5.0*u, 16.0*u), 2.0*u, 0.0, 6.283185, stroke)
                 c.arc(pt(15.0*u, 4.0*u), 2.0*u, 0.0, 6.283185, stroke)
+            }
+            "arrow.triangle.pull" | "arrow.triangle.merge" => {
+                c.line(pt(5.0*u, 6.0*u), pt(5.0*u, 14.0*u), stroke)
+                c.arc(pt(5.0*u, 4.0*u), 2.0*u, 0.0, 6.283185, stroke)
+                c.arc(pt(5.0*u, 16.0*u), 2.0*u, 0.0, 6.283185, stroke)
+                if symbol == "arrow.triangle.merge" {
+                    c.cubic_bezier(pt(5.0*u, 6.0*u), pt(5.0*u, 10.0*u), pt(9.0*u, 11.0*u), pt(13.0*u, 11.0*u), stroke)
+                    c.arc(pt(15.0*u, 11.0*u), 2.0*u, 0.0, 6.283185, stroke)
+                } else {
+                    c.cubic_bezier(pt(9.0*u, 4.0*u), pt(14.0*u, 4.0*u), pt(15.0*u, 5.0*u), pt(15.0*u, 14.0*u), stroke)
+                    c.line(pt(9.0*u, 4.0*u), pt(11.5*u, 1.8*u), stroke)
+                    c.line(pt(9.0*u, 4.0*u), pt(11.5*u, 6.2*u), stroke)
+                    c.arc(pt(15.0*u, 16.0*u), 2.0*u, 0.0, 6.283185, stroke)
+                }
+            }
+            "doc.fill" => c.line(pt(10.0*u, 6.5*u), pt(10.0*u, 13.5*u), flat_pen(rgb, 10.0*u))
+            "folder.fill" => {
+                c.line(pt(2.0*u, 11.0*u), pt(18.0*u, 11.0*u), flat_pen(rgb, 10.0*u))
+                c.line(pt(2.0*u, 5.0*u), pt(9.0*u, 5.0*u), flat_pen(rgb, 3.0*u))
             }
             "return" => {
                 c.line(pt(3.0*u, 5.0*u), pt(13.0*u, 5.0*u), stroke)
@@ -40,6 +61,26 @@ fn draw_linux_icon(mut v: ui.View<Msg>, key: str, symbol: str, rgb: u32, size: f
                 c.line(pt(7.0*u, 6.0*u), pt(7.0*u, 18.0*u), stroke)
                 c.line(pt(7.0*u, 18.0*u), pt(16.5*u, 18.0*u), stroke)
                 c.line(pt(16.5*u, 18.0*u), pt(16.5*u, 6.0*u), stroke)
+            }
+            "arrow.clockwise" => {
+                c.arc(pt(10.0*u, 10.5*u), 6.5*u, 0.0, 5.0, stroke)
+                c.line(pt(11.8*u, 4.3*u), pt(8.6*u, 2.0*u), stroke)
+                c.line(pt(11.8*u, 4.3*u), pt(9.2*u, 7.2*u), stroke)
+            }
+            "gearshape.fill" => {
+                c.arc(pt(10.0*u, 10.0*u), 4.2*u, 0.0, 6.283185, pen(rgb, 2.6*u))
+                for d in [pt(1.0, 0.0), pt(0.707, 0.707), pt(0.0, 1.0), pt(-0.707, 0.707)] {
+                    c.line(pt((10.0 + d.x*6.0)*u, (10.0 + d.y*6.0)*u), pt((10.0 + d.x*7.6)*u, (10.0 + d.y*7.6)*u), pen(rgb, 2.6*u))
+                    c.line(pt((10.0 - d.x*6.0)*u, (10.0 - d.y*6.0)*u), pt((10.0 - d.x*7.6)*u, (10.0 - d.y*7.6)*u), pen(rgb, 2.6*u))
+                }
+            }
+            "icloud.and.arrow.down" => {
+                c.cubic_bezier(pt(5.5*u, 13.0*u), pt(0.5*u, 13.0*u), pt(1.0*u, 6.5*u), pt(5.5*u, 7.0*u), stroke)
+                c.cubic_bezier(pt(5.5*u, 7.0*u), pt(6.5*u, 1.5*u), pt(14.0*u, 1.5*u), pt(14.5*u, 7.0*u), stroke)
+                c.cubic_bezier(pt(14.5*u, 7.0*u), pt(19.0*u, 6.5*u), pt(19.5*u, 13.0*u), pt(14.5*u, 13.0*u), stroke)
+                c.line(pt(10.0*u, 9.0*u), pt(10.0*u, 17.5*u), stroke)
+                c.line(pt(10.0*u, 17.5*u), pt(7.5*u, 15.0*u), stroke)
+                c.line(pt(10.0*u, 17.5*u), pt(12.5*u, 15.0*u), stroke)
             }
             "folder" => {
                 c.line(pt(2.0*u, 4.0*u), pt(8.0*u, 4.0*u), stroke)

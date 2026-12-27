@@ -1,0 +1,16 @@
+namespace dal_gitgraph
+
+extern service ContextClicks {
+    fn install(host: u64) -> u64 = "dal_context_install"
+    fn probe(x: f64, y: f64) -> u64 = "dal_context_probe"
+}
+
+/// Right-click, or Control-click as Mac users expect from a one-button mouse.
+fn opens_menu(e: ui.InputEvent) -> bool {
+    match e.kind {
+        .Down { button, .. } => button is .Right || (button is .Left && e.mods.ctrl)
+        _ => false
+    }
+}
+
+fn at_pointer(e: ui.InputEvent) -> Spot { Spot { x: e.rect.x + e.x, y: e.rect.y + e.y } }

@@ -1,41 +1,5 @@
 namespace dal_gitgraph
 
-/// An original switch-track drawing for the empty window. The same colors identify
-/// lines in history. It uses the window renderer at native backing scale.
-fn welcome_graph(mut v: ui.View<Msg>) {
-    v.canvas("network", ui.Size { w: 420.0, h: 112.0 }) { mut c, _ =>
-        for row in 0..7u64 {
-            for col in 0..25u64 {
-                let x = 18.0 + 16.0 * col.to_f32()
-                let y = 8.0 + 16.0 * row.to_f32()
-                dot(mut c, x, y, 0.8, if col < 3 || col > 21 { 0x232932 } else { 0x343b48 })
-            }
-        }
-        let teal = pen(ACCENT, 3.0)
-        let lilac = pen(LILAC, 3.0)
-        let blue = pen(BLUE, 3.0)
-        c.line(pt(34.0, 56.0), pt(386.0, 56.0), teal)
-        c.cubic_bezier(pt(82.0, 56.0), pt(121.0, 56.0), pt(106.0, 16.0), pt(146.0, 16.0), lilac)
-        c.line(pt(146.0, 16.0), pt(210.0, 16.0), lilac)
-        c.cubic_bezier(pt(210.0, 16.0), pt(250.0, 16.0), pt(235.0, 56.0), pt(274.0, 56.0), lilac)
-        c.cubic_bezier(pt(146.0, 56.0), pt(185.0, 56.0), pt(170.0, 96.0), pt(210.0, 96.0), blue)
-        c.line(pt(210.0, 96.0), pt(274.0, 96.0), blue)
-        c.cubic_bezier(pt(274.0, 96.0), pt(314.0, 96.0), pt(299.0, 56.0), pt(338.0, 56.0), blue)
-        for x in [34.0f32, 82.0, 146.0, 210.0, 274.0, 338.0, 386.0] {
-            dot(mut c, x, 56.0, 6.0, ACCENT)
-            dot(mut c, x, 56.0, 3.0, BG)
-        }
-        for x in [146.0f32, 210.0] {
-            dot(mut c, x, 16.0, 6.0, LILAC)
-            dot(mut c, x, 16.0, 3.0, BG)
-            dot(mut c, x + 64.0, 96.0, 6.0, BLUE)
-            dot(mut c, x + 64.0, 96.0, 3.0, BG)
-        }
-        c.arc(pt(210.0, 56.0), 13.0, 0.0, 6.283185, pen(0x356457, 1.5))
-        dot(mut c, 210.0, 56.0, 8.5, ACCENT)
-    }
-}
-
 fn recents(mut v: ui.View<Msg>, items: Vec<str>, max_items: u64, width: f32) {
     if items.is_empty() { return }
     v.col("recent", ui.Box { gap: 4.0, w: .Fixed(width) }) { mut v =>
@@ -56,15 +20,15 @@ fn recents(mut v: ui.View<Msg>, items: Vec<str>, max_items: u64, width: f32) {
 
 fn welcome(s: State, mut v: ui.View<Msg>) {
     v.col("welcome", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
-        welcome_graph(mut v)
+        mark(mut v, 96.0, BG)
         v.decorative()
-        space_y(mut v, "breath", 27.0)
-        label(mut v, "title", APP_NAME, TEXT, 35.0, ui.FACE_BOLD)
+        space_y(mut v, "breath", 24.0)
+        label(mut v, "title", APP_NAME, TEXT, 26.0, ui.FACE_SEMIBOLD)
         v.describe_heading()
         space_y(mut v, "before", 26.0)
         v.row("actions", ui.Box { gap: 10.0, w: .Hug, align: .Center }) { mut v =>
-            button(mut v, "open", "Open repository", .Choose, .Bright, "folder", 38.0)
-            button(mut v, "path", "Open by path…", .Show(.Projects), .Quiet, "", 38.0)
+            button(mut v, "open", "Open repository", .Choose, .Bright, "folder", 30.0)
+            button(mut v, "path", "Open by path…", .Show(.Projects), .Plain, "", 30.0)
         }
         if s.busy() || !s.recent.is_empty() {
             space_y(mut v, "under", 19.0)

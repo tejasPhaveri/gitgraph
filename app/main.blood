@@ -4,9 +4,10 @@ const APP_NAME: str = "DAL-gitgraph"
 
 struct Launch {
     paths: Vec<str> = []
-    view: Page = .History
     select: u64 = 0
     panel: str = ""
+    pulls: bool = false
+    search: str = ""
     clean: bool = false
     width: f32 = 1300.0
     height: f32 = 814.0
@@ -28,8 +29,8 @@ fn launch_options(args: Vec<str>) -> Launch {
             "--frames" => { opts.scripted = true; opts.clean = true; i += 1 }
             "--no-session" => opts.clean = true
             "--smoke-window" => { opts.smoke = true; opts.clean = true }
-            "--changes" => opts.view = .Changes
-            "--worktrees" => opts.view = .Worktrees
+            "--pulls" => opts.pulls = true
+            "--search" => { opts.search = value.clone(); i += 1 }
             "--commit" => { opts.select = std.num.parse_u64(value) ?? 0; i += 1 }
             "--panel" => { opts.panel = value.clone(); i += 1 }
             "--width" => { opts.width = std.num.clamp(std.num.parse_u64(value) ?? 1300, 940u64, 4000u64).to_f32(); i += 1 }
@@ -41,7 +42,9 @@ fn launch_options(args: Vec<str>) -> Launch {
 }
 
 fn boot(g: Git, opts: Launch, session: Session) -> State needs { std.sys.Fs, std.sys.Process } {
-    let s = State { recent: session.recents.clone(), width: opts.width, height: opts.height, smoke: opts.smoke, render_only: opts.render_only }
+    let s = State { recent: session.recents.clone(), layout: session.layout, split_diff: session.split_diff,
+        no_wrap: session.no_wrap, whole_files: session.whole_files,
+        destinations: session.destinations.clone(), width: opts.width, height: opts.height, smoke: opts.smoke, render_only: opts.render_only }
     for root in session.projects {
         if !root.is_empty() && (std.sys.Fs.exists(root) ?? false) {
             s.projects.push(Project { repo: Snapshot { root: root.clone() } })
@@ -54,36 +57,65 @@ fn boot(g: Git, opts: Launch, session: Session) -> State needs { std.sys.Fs, std
     }
     if s.projects.is_empty() { return move s }
     let i = s.active
-    s.projects[i].page = opts.view
     if !s.projects[i].loaded && !opts.scripted && !opts.smoke && opts.select == 0 {
         refresh(mut s)
         return move s
     }
-    if !s.projects[i].loaded || opts.view == Page.Changes {
-        let j = Job { kind: .Refresh, root: s.projects[i].repo.root.clone(), want_preview: opts.view == Page.Changes }
-        finish(mut s, do_job(g, move j))
-    }
+    let root = s.projects[i].repo.root.clone()
+    if !s.projects[i].loaded { finish(mut s, do_job(g, Job { kind: .Refresh, root: root.clone() })) }
+    if opts.pulls { finish(mut s, do_job(g, Job { kind: .Pulls, root: root.clone() })) }
     if opts.select > 0 && opts.select <= s.projects[i].repo.log.len() {
-        let j = Job { kind: .Detail, root: s.projects[i].repo.root.clone(), oid: s.projects[i].repo.log[opts.select - 1].oid.clone() }
+        let j = Job { kind: .Detail, root: root.clone(), oid: s.projects[i].repo.log[opts.select - 1].oid.clone() }
         finish(mut s, do_job(g, move j))
     }
-    if opts.scripted {
-        match opts.panel {
-            "branch" => if !s.projects[i].repo.refs.is_empty() { s.panel = .Branch }
-            "worktree" => open_action(mut s, .NewTree, "HEAD")
-            "projects" => s.panel = .Projects
-            "repository" => s.panel = .Repository
-            "branches" => s.panel = .Branches
-            "search" => s.projects[i].finding = true
-            "tree" => if !s.projects[i].repo.trees.is_empty() {
-                s.selected_tree = s.projects[i].repo.trees.len() - 1
-                s.panel = .Tree
-            }
-            "help" => s.panel = .Help
-            _ => {}
-        }
-    }
+    if opts.scripted { script_panel(g, mut s, opts, root) }
     move s
+}
+
+/// Open one screen for a screenshot. Nothing here changes a repository.
+fn script_panel(g: Git, mut s: State, opts: Launch, root: str) needs { std.sys.Fs, std.sys.Process } {
+    let i = s.active
+    if !opts.search.is_empty() {
+        s.projects[i].finding = true
+        edit(mut s, .Search, opts.search.clone())
+        if move s.pending is .Some(j) { s.pending = .None; finish(mut s, do_job(g, move j)) } else { s.pending = .None }
+    }
+    s.spot = Spot { x: 420.0, y: 160.0, w: 300.0 }
+    let refs = s.projects[i].repo.refs
+    match opts.panel {
+        "branch" => if !refs.is_empty() { s.panel = .BranchMenu }
+        "remote" => for k in 0..refs.len() {
+            if s.projects[i].repo.refs[k].kind == RefKind.Remote { s.selected_ref = k; s.panel = .BranchMenu; break }
+        }
+        "commit" => { s.selected_oid = s.projects[i].repo.oid.clone(); s.panel = .CommitMenu }
+        "columns" => s.panel = .ColumnMenu
+        "projects" => s.panel = .Projects
+        "branches" => { s.spot.y = 96.0; s.panel = .Branches }
+        "authors" => {
+            finish(mut s, do_job(g, Job { kind: .Authors, root: root.clone() }))
+            s.spot.y = 96.0
+            s.panel = .Authors
+        }
+        "settings" => {
+            s.identity = Identity { name: "Mira Chen", email: "mira@example.invalid" }
+            s.base = s.destination(s.projects[i].repo)
+            s.panel = .Settings
+        }
+        "reset" => open_action(mut s, .Reset, s.projects[i].repo.oid)
+        "pull" => {
+            let target = ""
+            for ref in s.projects[i].repo.refs { if ref.kind == RefKind.Local { target = ref.full.clone() } }
+            open_action(mut s, .OpenPull, target)
+        }
+        "patch" | "split" => if !s.projects[i].detail.files.is_empty() {
+            let d = s.projects[i].detail
+            let j = Job { kind: .Patch, root: root.clone(), file: d.files[0].clone(), oid: d.oid.clone(), base: d.base.clone() }
+            finish(mut s, do_job(g, move j))
+            s.split_diff = opts.panel == "split"
+        }
+        "help" => s.panel = .Help
+        _ => {}
+    }
 }
 
 fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
@@ -98,17 +130,16 @@ fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     })
     if !s.note.is_empty() && !s.busy() { sh.every("notice", std.time.millis(3300), .Dismiss) }
     if s.smoke { sh.every("smoke-step", std.time.millis(80), .Tick) }
-    if s.busy() { sh.every("jobs", std.time.millis(32), .Tick) }
+    if s.busy() || s.pulls_loading { sh.every("jobs", std.time.millis(32), .Tick) }
     else if !s.projects.is_empty() && s.panel == Panel.None {
         sh.every("refresh", std.time.millis(15000), .AutoRefresh)
     }
 }
 
-fn choose_folder(parent: bool) -> FolderResult needs { ui.desktop.Host, std.sys.Process } {
-    if std.os.target() is .Linux { return linux_folder_dialog(parent) }
+fn choose_folder() -> FolderResult needs { ui.desktop.Host, std.sys.Process } {
+    if std.os.target() is .Linux { return linux_folder_dialog() }
     let picker = ui.desktop.OpenFileOptions {
-        title: .Some(if parent { "Choose a parent folder" } else { "Open a Git repository" }),
-        prompt: .Some(if parent { "Choose" } else { "Open" }),
+        title: .Some("Open a Git repository"), prompt: .Some("Open"),
         can_choose_files: false, can_choose_directories: true
     }
     let selected = ui.desktop.open_files(picker) catch {
@@ -120,42 +151,33 @@ fn choose_folder(parent: bool) -> FolderResult needs { ui.desktop.Host, std.sys.
     .Cancelled
 }
 
-fn accept_folder(mut s: State, parent: bool, move result: FolderResult) {
+fn accept_folder(mut s: State, move result: FolderResult) {
     match move result {
-        .Chosen(folder) => if parent {
-            let child = filename(s.path)
-            s.path = std.path.join(folder, if child.is_empty() { "worktree" } else { child.clone() })
-        } else { open_project(mut s, folder) }
+        .Chosen(folder) => open_project(mut s, folder)
         .Cancelled => {}
         .Failed(message) => report(mut s, message)
-        .Unavailable => {
-            if parent { s.note = "Enter the worktree folder directly." }
-            else { s.panel = .Projects; s.location = "" }
-        }
+        .Unavailable => { s.panel = .Projects; s.location = "" }
     }
 }
 
 fn desktop_effects(mut s: State, file: str, handle: u64)
         needs { ui.WindowHost, ui.desktop.Host, std.sys.Fs, std.sys.Process } {
-    if s.picker || s.pick_tree {
-        let parent = s.pick_tree
+    if s.picker {
         s.picker = false
-        s.pick_tree = false
-        accept_folder(mut s, parent, choose_folder(parent))
+        accept_folder(mut s, choose_folder())
     }
     if !s.copy.is_empty() {
         let ok = ui.engine.host_clipboard_write(handle, s.copy)
         s.copy = ""
         s.note = if ok { "Copied to clipboard" } else { "Clipboard unavailable" }
     }
-    if !s.reveal.is_empty() {
-        if std.os.target() is .Linux {
-            if !linux_reveal(s.reveal) { report(mut s, "Could not open this folder. Check that a file manager is installed.") }
-        } else {
-            try { ui.desktop.reveal_file(s.reveal)? }
-            catch { _ => report(mut s, "Could not reveal this path in the file manager.") }
+    if !s.url.is_empty() {
+        try { ui.desktop.open_url(s.url)? }
+        catch {
+            ui.desktop.Error.Unsupported | ui.desktop.Error.Failed { .. } | ui.desktop.Error.InvalidInput { .. }
+                | ui.desktop.Error.InvalidUrl { .. } => s.note = "Could not open the link."
         }
-        s.reveal = ""
+        s.url = ""
     }
     if s.persist {
         s.persist = false
@@ -164,28 +186,39 @@ fn desktop_effects(mut s: State, file: str, handle: u64)
     }
 }
 
-fn window_loop(mut s: State, file: str, requests: std.sync.Channel<Job>, replies: std.sync.Channel<Answer>)
-        -> u8 needs { ui.WindowHost, ui.desktop.Host, std.sys.Fs, std.sys.Process } {
+/// The live window check: a real right-click on the first commit must open its menu.
+fn smoke_step(mut s: State, step: u64) -> Option<u8> needs { ContextClicks } {
+    if s.panel == Panel.Error || s.projects.is_empty() { return .Some(3) }
+    if !(std.os.target() is .MacOs) { return if step > 2 { .Some(0) } else { .None } }
+    if s.panel == Panel.CommitMenu { return .Some(0) }
+    if step == 4 && ContextClicks.probe(600.0, 145.0) == 0 { return .Some(4) }
+    if step > 40 { .Some(5) } else { .None }
+}
+
+fn window_loop(mut s: State, file: str, requests: std.sync.Channel<Job>, pulls: std.sync.Channel<Job>,
+        replies: std.sync.Channel<Answer>)
+        -> u8 needs { ui.WindowHost, ui.desktop.Host, std.sys.Fs, std.sys.Process, ContextClicks } {
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    if std.os.target() is .MacOs { r.font(CODE_FACE, "Menlo") }
     defer r.close()
-    let smoke_step: u64 = 0
+    let step: u64 = 0
+    let host: u64 = 0
     while r.next(mut s, shell, draw, update) {
+        let handle = r.window_handle(ui.app.MAIN)
+        if handle != host { host = handle; let _ = ContextClicks.install(handle) }
         if s.smoke && !s.busy() {
-            if s.panel == Panel.Error || s.projects.is_empty() { return 3 }
-            if smoke_step == 0 {
-                s.projects[s.active].page = .Changes
-                refresh(mut s)
-            } else if smoke_step == 1 {
-                s.projects[s.active].page = .Worktrees
-                r.invalidate_all()
-            } else {
-                return if r.is_open(ui.app.MAIN) { 0 } else { 2 }
-            }
-            smoke_step += 1
+            if smoke_step(mut s, step) is .Some(code) { return if r.is_open(ui.app.MAIN) { code } else { 2 } }
+            step += 1
         }
-        let changed = s.picker || s.pick_tree || !s.copy.is_empty() || !s.reveal.is_empty()
-        desktop_effects(mut s, file, r.window_handle(ui.app.MAIN))
+        let changed = s.picker || !s.copy.is_empty() || !s.url.is_empty()
+        desktop_effects(mut s, file, handle)
         if changed { r.invalidate_all() }
+        if !s.pulls_wanted.is_empty() {
+            let _ = pulls.try_send(Job { kind: .Pulls, root: s.pulls_wanted.clone() })
+            s.pulls_wanted = ""
+            s.pulls_loading = true
+            r.invalidate_all()
+        }
         if move s.pending is .Some(job) {
             s.pending = .None
             if requests.try_send(move job) is .Err(_) {
@@ -205,21 +238,26 @@ fn window_loop(mut s: State, file: str, requests: std.sync.Channel<Job>, replies
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, ContextClicks } {
         let opts = launch_options(std.os.args())
         let base = if opts.clean { "" } else { settings_base() }
         let file = session_file(base)
         let g = git_host()
         let s = boot(g, opts, restore_session(base))
         let requests = std.sync.Channel.unbounded<Job>()
+        let pulls = std.sync.Channel.unbounded<Job>()
         let replies = std.sync.Channel.unbounded<Answer>()
         defer requests.release()
+        defer pulls.release()
         defer replies.release()
         scope {
             let worker = fork { process_jobs(g, requests, replies) }
-            let code = window_loop(mut s, file, requests, replies)
+            let github = fork { process_jobs(g, pulls, replies) }
+            let code = window_loop(mut s, file, requests, pulls, replies)
             requests.close()
+            pulls.close()
             worker.join_ok()
+            github.join_ok()
             code
         }
     }

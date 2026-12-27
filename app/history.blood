@@ -1,179 +1,281 @@
 namespace dal_gitgraph
 
-const ROW: f32 = 39.0
+const ROW: f32 = 24.0
+const LANE: f32 = 16.0
 
 fn lane_ink(index: u64) -> u32 {
-    match index % 7 {
-        0 => ACCENT
-        1 => LILAC
-        2 => BLUE
-        3 => GOLD
-        4 => 0xf590b7
-        5 => TEAL
-        _ => 0xc3df84
+    match index % 12 {
+        0 => 0x0085d9
+        1 => 0xd9008f
+        2 => 0x00d90a
+        3 => 0xd98500
+        4 => 0xa300d9
+        5 => 0xff0000
+        6 => 0x00d9cc
+        7 => 0xe138e8
+        8 => 0x85d900
+        9 => 0xdc5b23
+        10 => 0x6f24d6
+        _ => 0xffcc00
     }
 }
 
-fn rail_x(n: u64, gap: f32) -> f32 { 12.0 + n.to_f32() * gap }
+fn rail_x(n: u64) -> f32 { 15.0 + n.to_f32() * LANE }
 
-priv fn paint_node(commit: Commit, lanes: u64, width: f32, head: bool, filtered: bool, mut c: ui.canvas.Ctx) {
+/// A bend runs from one node's centre to the next row's centre. Both rows paint
+/// the whole curve and clip it, which keeps the stroke's full width at the border.
+priv fn bend(mut c: ui.canvas.Ctx, x0: f32, x1: f32, top: f32, style: ui.canvas.StrokeStyle) {
+    c.cubic_bezier(pt(x0, top), pt(x0, top + ROW * 0.8), pt(x1, top + ROW * 0.2), pt(x1, top + ROW), style)
+}
+
+priv fn paint_node(log: Vec<Commit>, index: u64, width: f32, head: bool, plain: bool, mut c: ui.canvas.Ctx, open: str) {
+    let commit = log[index]
     let y = ROW * 0.5
-    let gap = std.num.min(19.0, (width - 32.0) / std.num.max(1u64, lanes - 1).to_f32())
-    let x = rail_x(commit.lane, gap)
     let ink = lane_ink(commit.color)
-    if filtered || gap < 3.0 {
-        // No misleading joins across skipped commits or a lane density beyond the viewport.
-        dot(mut c, 12.0, y, 4.25, ink)
+    if plain {
+        // No misleading joins across skipped commits.
+        dot(mut c, rail_x(0), y, 4.0, ink)
         return
     }
-    if commit.incoming { c.line(pt(x, 0.0), pt(x, y), pen(ink, 2.1)) }
+    // The column clips lanes past its edge. The lane spacing never changes.
+    let edge = width - 6.0
+    if index > 0 {
+        for e in log[index - 1].edges {
+            let x0 = rail_x(e.from_lane)
+            let x1 = rail_x(e.to_lane)
+            if x0 > edge && x1 > edge { continue }
+            let style = pen(lane_ink(e.color), 2.0)
+            let bent = e.to_lane > e.from_lane && log[index - 1].oid == open
+            if e.from_lane == e.to_lane || bent { c.line(pt(x1, 0.0), pt(x1, y), style) }
+            else { bend(mut c, x0, x1, y - ROW, style) }
+        }
+    }
     for e in commit.edges {
-        let x0 = rail_x(e.from_lane, gap)
-        let x1 = rail_x(e.to_lane, gap)
-        let style = pen(lane_ink(e.color), 2.1)
-        if e.from_lane == e.to_lane {
-            let start = if e.from_lane == commit.lane { y } else { 0.0 }
-            c.line(pt(x0, start), pt(x1, ROW), style)
+        let x0 = rail_x(e.from_lane)
+        let x1 = rail_x(e.to_lane)
+        if x0 > edge && x1 > edge { continue }
+        let style = pen(lane_ink(e.color), 2.0)
+        // The row above already drew the upper half of each lane, straight or bent.
+        if e.from_lane == e.to_lane || (e.to_lane < e.from_lane && commit.oid == open) { c.line(pt(x0, y), pt(x0, ROW), style) }
+        else { bend(mut c, x0, x1, y, style) }
+    }
+    let x = rail_x(commit.lane)
+    if x > edge { return }
+    dot(mut c, x, y, if head { 5.0 } else { 4.0 }, ink)
+    if head { dot(mut c, x, y, 2.8, BG) }
+}
+
+/// Below an open commit, a line that moves right does so at once, so it never covers the
+/// line it leaves. One that moves left waits for the next row, which paints its lower half.
+fn paint_passing(commit: Commit, width: f32, mut c: ui.canvas.Ctx) {
+    let edge = width - 6.0
+    for e in commit.edges {
+        let x0 = rail_x(e.from_lane)
+        let x1 = rail_x(e.to_lane)
+        if x0 > edge && x1 > edge { continue }
+        let style = pen(lane_ink(e.color), 2.0)
+        if e.from_lane == e.to_lane { c.line(pt(x0, 0.0), pt(x0, DETAILS), style) }
+        else if e.to_lane > e.from_lane {
+            bend(mut c, x0, x1, -ROW * 0.5, style)
+            c.line(pt(x1, ROW * 0.5), pt(x1, DETAILS), style)
         } else {
-            c.cubic_bezier(pt(x0, y), pt(x0, y + 10.0), pt(x1, ROW - 10.0), pt(x1, ROW), style)
+            c.line(pt(x0, 0.0), pt(x0, DETAILS + 1.0 - ROW * 0.5), style)
+            bend(mut c, x0, x1, DETAILS + 1.0 - ROW * 0.5, style)
         }
     }
-    if head { c.arc(pt(x, y), 8.0, 0.0, 6.283185, pen(ink, 1.3)) }
-    dot(mut c, x, y, if head { 5.4 } else { 4.6 }, ink)
-    if commit.parents.len() > 1 { dot(mut c, x, y, 2.1, BG) }
 }
 
-@derive(Copy)
-struct Columns {
-    graph: f32
-    subject: f32
-    author: f32
-    date: f32
-    hash: f32
-}
-
-fn columns(width: f32, lanes: u64, searching: bool) -> Columns {
-    let graph = if searching { 45.0 } else { std.num.clamp(lanes.to_f32() * 19.0 + 28.0, 60.0, std.num.min(180.0, width * 0.225)) }
-    let author = if width >= 795.0 { std.num.clamp(width * 0.15, 125.0, 180.0) } else { 0.0 }
-    let date = if width >= 680.0 { 114.0 } else { 0.0 }
-    let hash = 76.0
-    Columns { graph, author, date, hash, subject: width - graph - author - date - hash - 65.0 }
-}
-
-fn cell(mut v: ui.View<Msg>, key: str, value: str, w: f32, ink: u32, size: f32, face: u8) {
+fn cell(mut v: ui.View<Msg>, key: str, value: str, w: f32, ink: u32) {
     if w <= 0.0 { return }
-    let text = fit(mut v, value, w - 8.0, size, face)
-    v.text_box(key, text, .Fixed(w), .Hug, font_style(mut v, ink, size, face))
-}
-
-/// Lead with the subject so every message starts at the same horizontal position.
-/// Keep one identifying label here. The inspector lists every ref at this commit.
-fn commit_label(r: Snapshot, c: Commit, width: f32, mut v: ui.View<Msg>) {
-    let detached = c.oid == r.oid && r.branch.is_empty()
-    let selected = c.labels.get_cloned(0) ?? r.refs.len()
-    let show = (detached || selected < r.refs.len()) && width > 248.0
-    let room = std.num.min(160.0, width * 0.34)
-    let name = if !show { "" } else if detached { "HEAD" }
-        else { fit(mut v, r.refs[selected].name, room - 30.0, 11.0, ui.FACE_SEMIBOLD) }
-    let used = if show { v.measure_text(name, ui.Font.sized(11.0, ui.FACE_SEMIBOLD)) + 41.0 } else { 0.0 }
-    let subject = if c.subject.is_empty() { "(No subject)" } else { c.subject.clone() }
-    bounded(mut v, "subject", subject, width - used - 16.0, if c.parents.len() > 1 { SOFT } else { TEXT }, 14.0,
-        if c.oid == r.oid { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
-    if !show { return }
-    if detached { badge(mut v, "detached", name, ACCENT); return }
-    let ref = r.refs[selected]
-    let current = ref.kind == RefKind.Local && ref.name == r.branch
-    badge(mut v, "label", name, if current { ACCENT } else { ref_ink(ref.kind) }, ref_symbol(ref.kind))
-    v.on_click(.Branch(selected))
-}
-
-fn commit_row(p: Project, index: u64, col: Columns, filtered: bool, mut v: ui.View<Msg>) {
-    let r = p.repo
-    let c = r.log[index]
-    let active = c.oid == p.detail.oid || c.oid == p.compare
-    let head = c.oid == r.oid
-    v.row_at("commit", index, ui.Box { h: .Fixed(ROW), align: .Center, pad: ui.Insets { left: 21.0, right: 14.0 },
-            style: hot(mut v, active, 0.0) }) { mut v =>
-        v.on_click(.Select(c.oid.clone()))
-        v.canvas("lane", ui.Size { w: col.graph, h: ROW }) { mut ctx, _ =>
-            paint_node(c, r.lanes, col.graph, head, filtered, mut ctx)
-        }
-        v.row("desc", ui.Box { w: .Fixed(col.subject), h: .Fill, gap: 7.0, align: .Center }) { mut v =>
-            commit_label(r, c, col.subject, mut v)
-        }
-        cell(mut v, "author", c.author, col.author, SOFT, 12.5, ui.FACE_REGULAR)
-        cell(mut v, "date", c.date, col.date, MUTED, 12.0, ui.FACE_REGULAR)
-        cell(mut v, "id", short_id(c.oid), col.hash, MUTED, 12.0, ui.FACE_MONO)
-        if v.hover_within(v.scope_id()) {
-            glyph_button(mut v, "more", "ellipsis", "…", .CommitMenu(c.oid.clone()), SOFT, 27.0)
-        }
+    v.row(key, ui.Box { w: .Fixed(w), h: .Fill, align: .Center, pad: ui.Insets { left: 4.0 } }) { mut v =>
+        bounded(mut v, "text", value, w - 10.0, ink, 13.0)
     }
 }
 
-fn scope_label(filter: str) -> str {
-    if filter.is_empty() { return "All branches" }
-    for prefix in ["refs/heads/", "refs/remotes/", "refs/tags/"] {
-        if filter.starts_with(prefix) { return filter.strip_prefix(prefix) ?? filter.clone() }
-    }
-    filter.clone()
-}
-
-fn history_tools(p: Project, mut v: ui.View<Msg>) {
-    v.row("tools", ui.Box { w: .Hug, gap: 9.0, align: .Center }) { mut v =>
-        if !p.filter.is_empty() {
-            let scope = fit(mut v, scope_label(p.filter), 116.0, 12.5, ui.FACE_MEDIUM)
-            let reset = if std.os.target() is .Windows { "×  $scope" } else { scope.clone() }
-            button(mut v, "reset", reset, .Filter(""), .Quiet, "xmark", 28.0)
-            v.describe(0, "Clear branch or tag filter")
-        }
-        if p.finding {
-            v.row("find", ui.Box { w: .Fixed(std.num.clamp(v.width() * 0.25, 223.0, 332.0)), align: .Center, gap: 4.0 }) { mut v =>
-                text_input(mut v, "query", "Find commits", p.search, .Search, 31.0)
-                glyph_button(mut v, "clear", "xmark", "×", .ClearSearch, MUTED, 26.0)
-            }
-        } else {
-            glyph_button(mut v, "search", "magnifyingglass", "⌕", .FocusSearch, SOFT, 31.0)
-            button(mut v, "new", "New branch", .Start(.Create, "HEAD"), .Plain, "plus")
-        }
-    }
-}
-
-fn history(p: Project, width: f32, mut v: ui.View<Msg>) {
-    let detail_w: f32 = if p.detail.oid.is_empty() { 0.0 } else if width < 905.0 { 306.0 } else { 348.0 }
-    let needle = std.text.lower(p.search.trim())
-    let col = columns(width - detail_w, p.repo.lanes, !needle.is_empty())
-    v.col("history", ui.Box { h: .Fill }) { mut v =>
-        if !p.compare.is_empty() {
-            v.row("comparison", ui.Box { h: .Fixed(36.0), align: .Center, pad: ui.Insets.xy(21.0, 0.0),
-                    style: surface(mut v, SIDEBAR) }) { mut v =>
-                label(mut v, "prompt", "Select a commit to compare with ${short_id(p.compare)}", LILAC, 12.5)
-                v.space()
-                button(mut v, "reset", "End comparison", .ClearDetail, .Quiet, "xmark", 26.0)
-            }
-        }
-        v.row("split", ui.Box { h: .Fill }) { mut v =>
-            v.col("commits", ui.Box { h: .Fill }) { mut v =>
-                v.scroll("graph-${p.repo.root}-${p.filter}-$needle", ui.Box { h: .Fill, pad: ui.Insets.xy(0.0, 7.0) }) { mut v =>
-                    let seen: u64 = 0
-                    for i in 0..p.repo.log.len() {
-                        if !matches(p.repo, p.repo.log[i], needle) { continue }
-                        commit_row(p, i, col, !needle.is_empty(), mut v)
-                        seen += 1
-                    }
-                    if seen == 0 {
-                        v.col("empty", ui.Box { pad: ui.Insets.all(22.0), gap: 10.0 }) { mut v =>
-                            label(mut v, "message", if needle.is_empty() { "No commits yet" } else { "No matches in loaded history" }, SOFT, 14.0)
-                            if needle.is_empty() { button(mut v, "changes", "Review changes", .Go(.Changes), .Plain) }
-                        }
-                    }
-                    if p.repo.more {
-                        v.row("load", ui.Box { h: .Fixed(52.0), align: .Center, justify: .Center }) { mut v =>
-                            button(mut v, "more", "Load older commits", .More, .Plain, "arrow.down", 29.0)
-                        }
-                    }
+/// Drag a divider to trade width between its neighbours.
+fn table_header(col: Columns, mut v: ui.View<Msg>) {
+    v.row("columns", ui.Box { h: .Fixed(30.0), align: .Center }) { mut v =>
+        let shown = [c for c in [Column.Graph, .Description, .Date, .Author, .Commit] if col.width(c) > 0.0]
+        for i in 0..shown.len() {
+            let which = shown[i]
+            let title = which.title()
+            v.row(title, ui.Box { w: .Fixed(col.width(which)), h: .Fill, align: .Center }) { mut v =>
+                v.row("title", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                    bounded(mut v, "name", title, col.width(which) - 14.0, TEXT, 13.0, ui.FACE_SEMIBOLD)
+                }
+                if i + 1 < shown.len() {
+                    let grip = v.style(ui.Style { hover_bg: .Some(color(HOVER)), pressed_bg: .Some(color(HOVER)) })
+                    v.row("grip", ui.Box { w: .Fixed(9.0), h: .Fill, justify: .End, style: grip }) { mut v => vline(mut v, "divider") }
+                    v.on_drag { e => match e.kind {
+                        .Start => .Some(.GrabColumn(col))
+                        .Move => .Some(.DragColumn(which, e.dx))
+                        .End | .Cancel => .Some(.DropColumn)
+                    } }
                 }
             }
-            if detail_w > 0.0 { inspector(p, detail_w, mut v) }
+        }
+    }
+    v.on_input { move e => if opens_menu(e) { .Send(.Drop(.ColumnMenu, at_pointer(e))) } else { .Pass } }
+    v.rect("columns-rule", ui.Box { h: .Fixed(1.0), style: surface(mut v, OUTLINE) })
+}
+
+priv fn pull_badge(pull: Pull, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { bg: .Some(tint(pull.ink(), 0.16)), hover_bg: .Some(tint(pull.ink(), 0.34)) })
+    vline(mut v, "pull-rule")
+    v.row("pull", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 3.0, pad: ui.Insets.xy(5.0, 0.0), style: st }) { mut v =>
+        v.on_click(.OpenUrl(pull.url.clone()))
+        icon(mut v, "symbol", if pull.status() == "Merged" { "arrow.triangle.merge" } else { "arrow.triangle.pull" }, "⇄", pull.ink(), 13.0, 10.0)
+        label(mut v, "number", "#${pull.number}", pull.ink(), 12.0, ui.FACE_SEMIBOLD)
+    }
+    v.describe(0, "${pull.status()} pull request ${pull.number} into ${pull.baseRefName}: ${pull.title}")
+}
+
+priv fn pull_width(pull: Option<Pull>, mut v: ui.View<Msg>) -> f32 {
+    if pull is .Some(p) { v.measure_text("#${p.number}", ui.Font.sized(12.0, ui.FACE_SEMIBOLD)) + 27.0 } else { 0.0 }
+}
+
+/// The icon block takes its lane's colour to tie each name to its line.
+fn ref_chip(mut v: ui.View<Msg>, key: str, name: str, lane: u32, symbol: str, current: bool, pull: Option<Pull>) {
+    let face = if current { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
+    let box = v.style(ui.Style { radius: 5.0, bg: .Some(color(0x2a2a2a)), border_w: 1.0,
+        border: .Some(color(if current { lane } else { 0x6c6c6c })), hover_bg: .Some(color(0x383838)), clip_children: true })
+    let block = surface(mut v, lane)
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(20.0), align: .Center, style: box }) { mut v =>
+        if inline_icon(symbol) {
+            v.row("type", ui.Box { w: .Fixed(19.0), h: .Fill, align: .Center, justify: .Center, style: block }) { mut v =>
+                icon(mut v, "symbol", symbol, "", BG, 14.0, 11.0)
+            }
+        } else { v.rect("type", ui.Box { w: .Fixed(6.0), h: .Fill, style: block }) }
+        v.row("text", ui.Box { w: .Hug, h: .Fill, align: .Center, pad: ui.Insets.xy(5.0, 0.0) }) { mut v =>
+            label(mut v, "name", name, TEXT, 12.5, face)
+        }
+        if pull is .Some(p) { pull_badge(p, mut v) }
+    }
+}
+
+/// Names lead the subject. They share at most half the column, and a count
+/// stands in for the rest.
+fn commit_label(p: Project, c: Commit, width: f32, ink: u32, mut v: ui.View<Msg>) {
+    let r = p.repo
+    let lane = lane_ink(c.color)
+    let room = width * 0.5
+    let used: f32 = 0.0
+    let shown: u64 = 0
+    let last: u64 = 0
+    if c.oid == r.oid {
+        // The ring from the graph marks the commit you are on.
+        v.canvas("here", ui.Size { w: 12.0, h: ROW }) { mut ctx, _ =>
+            dot(mut ctx, 6.0, ROW * 0.5, 5.0, lane)
+            dot(mut ctx, 6.0, ROW * 0.5, 2.8, BG)
+        }
+        used += 17.0
+    }
+    if c.oid == r.oid && r.branch.is_empty() {
+        ref_chip(mut v, "detached", "HEAD", lane, "arrow.triangle.branch", true, .None)
+        used += v.measure_text("HEAD", ui.Font.sized(12.5, ui.FACE_SEMIBOLD)) + 37.0
+    }
+    for i in c.labels {
+        let ref = r.refs[i]
+        let current = ref.kind == RefKind.Local && ref.name == r.branch
+        // A local branch and its remote often share a commit. Mention their pull request once.
+        let pull: Option<Pull> = if ref.kind == RefKind.Tag { .None } else { pull_for(p.pulls, r.head_name(ref)) }
+        if pull is .Some(found) { if found.number == last { pull = .None } else { last = found.number } }
+        let left = room - used - 37.0 - pull_width(pull, mut v)
+        if left < 60.0 && shown > 0 { break }
+        let face = if current { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
+        let font = ui.Font.sized(12.5, face)
+        // Cut short only the first name. Later names appear whole or join the count.
+        if shown > 0 && v.measure_text(ref.name, font) > left { break }
+        let name = fit(mut v, ref.name, std.num.max(left, 40.0), 12.5, face)
+        let symbol = if ref.kind == RefKind.Tag { "tag" } else { "arrow.triangle.branch" }
+        let extra = pull_width(pull, mut v)
+        ref_chip(mut v, if shown == 0 { "label" } else { "label-$shown" }, name, lane, symbol, current, pull)
+        v.on_click(.BranchMenu(i, Spot { x: 300.0, y: 120.0 }))
+        v.on_input { move e => if e.kind is .Down { button: .Left | .Right, .. } { .Send(.BranchMenu(i, at_pointer(e))) } else { .Pass } }
+        used += v.measure_text(name, font) + 37.0 + extra
+        shown += 1
+    }
+    if shown < c.labels.len() {
+        let rest = "+${c.labels.len() - shown}"
+        label(mut v, "rest", rest, MUTED, 12.0)
+        used += v.measure_text(rest, ui.Font.sized(12.0, ui.FACE_REGULAR)) + 5.0
+    }
+    let subject = if c.subject.is_empty() { "(No subject)" } else { c.subject.clone() }
+    bounded(mut v, "subject", subject, width - used - 14.0, ink, 13.0,
+        if c.oid == r.oid { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
+}
+
+fn commit_row(p: Project, log: Vec<Commit>, index: u64, col: Columns, plain: bool, mut v: ui.View<Msg>) {
+    let c = log[index]
+    let active = c.oid == p.detail.oid || c.oid == p.compare
+    let ink = if c.parents.len() > 1 { MUTED } else { TEXT }
+    v.row_at("commit", index, ui.Box { h: .Fixed(ROW), align: .Center, style: hot(mut v, active, 0.0) }) { mut v =>
+        v.on_click(.Select(c.oid.clone()))
+        if col.graph > 0.0 {
+            v.canvas("lane", ui.Size { w: col.graph, h: ROW }) { mut ctx, _ =>
+                paint_node(log, index, col.graph, c.oid == p.repo.oid, plain, mut ctx, p.detail.oid)
+            }
+        }
+        let hover = v.hover_within(v.scope_id())
+        let tail: f32 = if hover { 26.0 } else { 0.0 }
+        v.row("desc", ui.Box { w: .Fixed(col.subject - tail), h: .Fill, gap: 5.0, align: .Center, pad: ui.Insets { left: 4.0 } }) { mut v =>
+            commit_label(p, c, col.subject - tail, ink, mut v)
+        }
+        if hover {
+            glyph_button(mut v, "more", "ellipsis", "…", .CommitMenu(c.oid.clone(), Spot { x: 300.0, y: 120.0 }), SOFT, 22.0)
+            v.on_input { move e => if e.kind is .Down { .. } { .Send(.CommitMenu(c.oid.clone(), at_pointer(e))) } else { .Pass } }
+            v.spacer("more-gap", .Fixed(4.0), .Fixed(1.0))
+        }
+        cell(mut v, "date", c.date, col.date, ink)
+        cell(mut v, "author", c.author, col.author, ink)
+        cell(mut v, "id", short_id(c.oid), col.commit, ink)
+    }
+    v.on_input { move e =>
+        if opens_menu(e) { .Send(.CommitMenu(c.oid.clone(), at_pointer(e))) }
+        else if e.kind is .Down { button: .Left, .. } && (e.mods.cmd || e.mods.ctrl) { .Send(.CompareWith(c.oid.clone())) }
+        else { .Pass }
+    }
+}
+
+/// Search results and one author's commits leave gaps, so they show no lines.
+fn commit_rows(p: Project, log: Vec<Commit>, col: Columns, plain: bool, mut v: ui.View<Msg>) {
+    let open = false
+    for i in 0..log.len() {
+        commit_row(p, log, i, col, plain, mut v)
+        if log[i].oid == p.detail.oid {
+            open = true
+            details_row(p, log, if plain { .None } else { .Some(i) }, col, mut v)
+        }
+    }
+    // A parent link can lead to a commit further back than the loaded ones.
+    if !open && !p.detail.oid.is_empty() { hline(mut v, "apart"); details_row(p, log, .None, col, mut v) }
+}
+
+/// Each repository, scope and search keeps its own scroll position.
+fn Project.graph_key(p: Project) -> str {
+    let key = "graph-${p.repo.root}-${p.found_for}"
+    for name in p.scope.refs { key.push(" $name") }
+    key
+}
+
+fn history(s: State, mut v: ui.View<Msg>) {
+    let p = s.projects[s.active]
+    let col = columns(v.width(), p.repo.lanes, s.layout)
+    let searching = p.searching()
+    let plain = searching || !p.scope.authors.is_empty()
+    v.col("history", ui.Box { h: .Fill }) { mut v =>
+        table_header(col, mut v)
+        v.scroll(p.graph_key(), ui.Box { h: .Fill }) { mut v =>
+            if searching { commit_rows(p, p.found, col, true, mut v) } else { commit_rows(p, p.repo.log, col, plain, mut v) }
+            let ready = !searching || p.found_for == p.search.trim()
+            if ready && (if searching { p.found.is_empty() } else { p.repo.log.is_empty() }) {
+                nothing(mut v, if searching { "No commit matches “${p.search.trim()}”" } else { "No commits yet" })
+            }
+            if !searching && p.repo.more {
+                v.row("load", ui.Box { h: .Fixed(48.0), align: .Center, justify: .Center }) { mut v =>
+                    button(mut v, "more", "Load More Commits", .More, .Plain, "", 28.0)
+                }
+            }
         }
     }
 }

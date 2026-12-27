@@ -19,7 +19,9 @@ fn git_host() -> Git needs { std.sys.Env } {
             || k == "GIT_ALTERNATE_OBJECT_DIRECTORIES" || k == "GIT_TERMINAL_PROMPT"
             || k == "GIT_EDITOR" || k == "GIT_SEQUENCE_EDITOR" || k == "LC_ALL"
             || k.starts_with("BLOOD_") { continue }
-        vars.push("$key=$value")
+        // An app opened from Finder has a bare PATH. Credential helpers often live here.
+        if k == "PATH" && std.os.target() is .MacOs { vars.push("$key=$value:/opt/homebrew/bin:/usr/local/bin") }
+        else { vars.push("$key=$value") }
     }
     vars.push("GIT_TERMINAL_PROMPT=0")
     vars.push("GIT_EDITOR=true")
@@ -58,14 +60,14 @@ fn command(g: Git, root: str, args: [str], budget: u64) -> std.sys.Command {
 /// Only display-only content (a patch or a log) can tolerate lossy decoding. An invalid
 /// byte in an actionable path must never turn into a different filename during staging.
 @derive(Copy, Eq)
-enum Capture { Records, Display, Untracked }
+enum Capture { Records, Display, Log }
 
 fn execute(g: Git, root: str, args: [str], capture: Capture = .Records,
         budget: u64 = 30) -> str needs { std.sys.Process } fails { Problem } {
     let display = capture != Capture.Records
     if root.is_empty() || args.is_empty() { fail Problem { message: "Choose a repository folder." } }
     let cmd = command(g, root, args, budget)
-    let max_bytes: u64 = if display { 4194304 } else { 33554432 }
+    let max_bytes: u64 = if capture == Capture.Display { 4194304 } else { 67108864 }
     let out = std.sys.run_bytes(cmd, max_bytes) catch {
         std.sys.IoError { kind: .TimedOut, .. } => fail Problem { message: "Git timed out. Refresh to check the repository." }
         std.sys.IoError { .. } => fail Problem { message: "Could not run Git. Check that Git is installed and on PATH." }
@@ -78,7 +80,7 @@ fn execute(g: Git, root: str, args: [str], capture: Capture = .Records,
         fail Problem { message: "Git returned too much data. Narrow the branch or history selection." }
     }
     let ok = match out.status {
-        .Code { code } => code == 0 || (capture == Capture.Untracked && code == 1)
+        .Code { code } => code == 0
         _ => false
     }
     if !ok {

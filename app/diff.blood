@@ -3,7 +3,11 @@ namespace dal_gitgraph
 struct Detail {
     oid: str = ""
     base: str = ""
+    parents: Vec<str> = []
     author: str = ""
+    author_email: str = ""
+    committer: str = ""
+    committer_email: str = ""
     date: str = ""
     body: str = ""
     files: Vec<Change> = []
@@ -43,32 +47,43 @@ fn revisions(oid: str, base: str, names: bool) -> Vec<str> {
     if names {
         args.push("--name-status")
         args.push("-z")
-    } else { args.push("--patch") }
+    } else {
+        args.push("--patch")
+        args.push("--diff-algorithm=histogram")
+    }
     args.push("--")
     args
 }
 
 fn inspect(g: Git, root: str, oid: str, compare: str = "") -> Detail
         needs { std.sys.Process } fails { Problem } {
-    let info = execute(g, root, ["show", "-s", "--format=%P%x00%an <%ae>%x00%ai%x00%B", oid.clone(), "--"], .Display)?
+    let info = execute(g, root, ["show", "-s", "--date=format-local:%a %b %d %Y %H:%M:%S GMT%z (%Z)",
+        "--format=%P%x00%an%x00%ae%x00%cn%x00%ce%x00%ad%x00%B", oid.clone(), "--"], .Display)?
     let meta = info.split("\0")
-    if meta.len() < 4 { fail Problem { message: "Incomplete commit metadata." } }
+    if meta.len() < 7 { fail Problem { message: "Incomplete commit metadata." } }
+    let parents: Vec<str> = []
+    if !meta[0].is_empty() { parents = meta[0].split(" ") }
     let base = compare.clone()
-    if base.is_empty() && !meta[0].is_empty() { base = meta[0].split(" ")[0].clone() }
-    let paths = execute(g, root, revisions(oid, base, true))?
-    Detail { oid: oid.clone(), base, author: meta[1].clone(), date: meta[2].clone(),
-        body: meta[3].trim_end(), files: name_status(paths) }
+    if base.is_empty() { base = parents.get_cloned(0) ?? "" }
+    let files = name_status(execute(g, root, revisions(oid, base, true))?)
+    files.sort_by { (a: Change, b: Change) -> std.Ordering => a.path.cmp(b.path) }
+    Detail { oid: oid.clone(), base, parents, author: meta[1].clone(), author_email: meta[2].clone(),
+        committer: meta[3].clone(), committer_email: meta[4].clone(), date: meta[5].clone(),
+        body: meta[6].trim_end(), files }
 }
 
 @derive(Copy, Eq)
 enum LineKind { Add, Remove, Same, Header, Info }
 
+/// `text` has no leading + or −. A header stands for the lines Git left out: `old`
+/// is their number, and `text` names the section that follows.
 struct Line {
     kind: LineKind
     text: str
     old: u64 = 0
     new: u64 = 0
-    hunk: u64 = 0
+    marks: Vec<Span> = []
+    pair: Option<u64> = .None
 }
 
 struct Patch {
@@ -77,8 +92,6 @@ struct Patch {
     added: u64 = 0
     removed: u64 = 0
     limited: bool = false
-    splittable: bool = false
-    hunk_count: u64 = 0
     raw: str = ""
 }
 
@@ -90,10 +103,9 @@ fn hunk_start(range: str) -> u64 {
 }
 
 fn parse_patch(file: Change, move data: str) -> Patch {
-    let patch = Patch { file: file.clone(), splittable: can_split(file, data) }
-    let number: u64 = 0
-    let old: u64 = 0
-    let new: u64 = 0
+    let patch = Patch { file: file.clone() }
+    let old: u64 = 1
+    let new: u64 = 1
     let hunk = false
     for text in data.lines() {
         if patch.lines.len() >= 12000 { patch.limited = true; break }
@@ -101,63 +113,163 @@ fn parse_patch(file: Change, move data: str) -> Patch {
         if text.starts_with("@@ ") {
             let parts = text.split(" ")
             if parts.len() >= 3 {
-                old = hunk_start(parts[1])
-                new = hunk_start(parts[2])
+                let from = hunk_start(parts[1])
+                let to = hunk_start(parts[2])
+                let left_out = if to > new { to - new } else { 0u64 }
+                if left_out > 0 {
+                    let section = if (try text[3..text.len()].split_once(" @@")) is .Ok(cut) { cut.after.trim().clone() } else { "" }
+                    patch.lines.push(Line { kind: .Header, text: section, old: left_out })
+                }
+                old = from
+                new = to
                 hunk = true
             }
-            number += 1
-            patch.lines.push(Line { kind: .Header, text: text.clone(), hunk: number })
             continue
         }
-        if !hunk && (text.starts_with("index ") || text.starts_with("+++ ") || text.starts_with("--- ")) { continue }
-        if text.len() > 3200 { patch.splittable = false }
-        let line = Line { kind: .Info, text: clipped(text.replace("\t", "    "), 3200) }
+        // The window's title already says that a file is new, gone or renamed.
+        if !hunk {
+            let known = for prefix in ["index ", "+++ ", "--- ", "new file mode ", "deleted file mode ", "similarity index ", "rename from ", "rename to "] {
+                if text.starts_with(prefix) { break true }
+            } else { false }
+            if known { continue }
+        }
+        let clean = clipped(text.replace("\t", "    "), 8000)
+        let line = Line { kind: .Info, text: clean.clone() }
+        let body = if clean.is_empty() || !clean.is_char_boundary(1) { "" } else { clean[1..clean.len()].clone() }
         if hunk && text.starts_with("+") {
-            line.kind = .Add
-            line.new = new
+            line = Line { kind: .Add, text: move body, new }
             new += 1
             patch.added += 1
         } else if hunk && text.starts_with("-") {
-            line.kind = .Remove
-            line.old = old
+            line = Line { kind: .Remove, text: move body, old }
             old += 1
             patch.removed += 1
         } else if hunk && text.starts_with(" ") {
-            line.kind = .Same
-            line.old = old
-            line.new = new
+            line = Line { kind: .Same, text: move body, old, new }
             old += 1
             new += 1
         }
         patch.lines.push(move line)
     }
-    if patch.limited { patch.splittable = false }
-    patch.hunk_count = number
+    mark_changes(mut patch.lines)
     patch.raw = move data
     patch
 }
 
-fn paths(mut args: Vec<str>, file: Change) {
-    if !file.source.is_empty() { args.push(file.source.clone()) }
-    args.push(file.path.clone())
+/// Pair each rewritten line with its replacement and mark the characters that differ.
+fn mark_changes(mut lines: Vec<Line>) {
+    let i: u64 = 0
+    while i < lines.len() {
+        if lines[i].kind != LineKind.Remove { i += 1; continue }
+        let gone = i
+        while i < lines.len() && lines[i].kind == LineKind.Remove { i += 1 }
+        let came = i
+        while i < lines.len() && lines[i].kind == LineKind.Add { i += 1 }
+        if i == came { continue }
+        let before = [lines[k].text.clone() for k in gone..came]
+        let after = [lines[k].text.clone() for k in came..i]
+        for (a, b) in match_lines(before, after) {
+            let marks = changed_spans(before[a], after[b])
+            lines[gone + a].marks = marks.left.clone()
+            lines[gone + a].pair = .Some(came + b)
+            lines[came + b].marks = marks.right.clone()
+            lines[came + b].pair = .Some(gone + a)
+        }
+    }
 }
 
-fn preview(g: Git, root: str, file: Change, oid: str = "", base: str = "") -> Patch
+/// Read the change with its whole file around it, so hidden lines can open in place.
+/// A file too long for that keeps Git's usual three lines of context.
+fn preview(g: Git, root: str, file: Change, oid: str, base: str) -> Patch
         needs { std.sys.Process } fails { Problem } {
     if file.path.is_empty() { return Patch {} }
-    let args: Vec<str> = ["diff", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/",
-        "--unified=3", "--inter-hunk-context=0"]
-    let untracked = file.status == "?" && file.side == Side.Work
-    if file.side == Side.History {
-        if oid.is_empty() { fail Problem { message: "Choose a commit to inspect." } }
-        args = revisions(oid, base, false)
-    } else {
-        if file.side == Side.Index { args.push("--cached") }
-        if untracked { args.push("--no-index") }
-        args.push("--")
-        if untracked { args.push("/dev/null") }
+    if oid.is_empty() { fail Problem { message: "Choose a commit to inspect." } }
+    let args = revisions(oid, base, false)
+    if !file.source.is_empty() { args.push(file.source.clone()) }
+    args.push(file.path.clone())
+    let diff = execute(g, root, args, .Display)?
+    if diff.contains("\n@@ ") {
+        for i in 0..args.len() { if args[i] == "--patch" { args[i] = "--unified=20000" } }
+        if (try execute(g, root, args, .Display)) is .Ok(all) {
+            let whole = parse_patch(file, all.clone())
+            if !whole.limited && !all.ends_with("… Preview limited to 4 MiB.") {
+                // Copying takes the ordinary patch, not the whole file.
+                whole.raw = move diff
+                return whole
+            }
+        }
     }
-    paths(mut args, file)
-    let diff = execute(g, root, args, if untracked { .Untracked } else { .Display })?
     parse_patch(file, move diff)
+}
+
+/// How many lines of the hidden block that starts at `at` have been opened from each end.
+@derive(Copy, Eq)
+struct Opening { at: u64, top: u64 = 0, bottom: u64 = 0 }
+
+/// One row on screen: a line, two lines side by side, or `hidden` lines from `left` on.
+@derive(Copy, Eq)
+struct Row { left: Option<u64> = .None, right: Option<u64> = .None, hidden: u64 = 0, at: u64 = 0 }
+
+const CONTEXT: u64 = 3
+
+fn diff_rows(lines: Vec<Line>, look: DiffLook, opened: Vec<Opening>) -> Vec<Row> {
+    let rows: Vec<Row> = []
+    let n = lines.len()
+    let near: Vec<bool> = Vec.filled(n, look.whole)
+    let seen = false
+    for i in 0..n {
+        if lines[i].kind == LineKind.Same { continue }
+        seen = true
+        for k in (if i > CONTEXT { i - CONTEXT } else { 0u64 })..std.num.min(n, i + CONTEXT + 1) { near[k] = true }
+    }
+    let i: u64 = 0
+    while i < n {
+        let kind = lines[i].kind
+        if kind == LineKind.Header { rows.push(Row { left: .Some(i), hidden: lines[i].old, at: i }); i += 1; continue }
+        if kind == LineKind.Same && !near[i] && seen {
+            let at = i
+            while i < n && !near[i] { i += 1 }
+            let from = at
+            let to = i
+            for o in opened { if o.at == at { from = std.num.min(to, at + o.top); to = if to - from > o.bottom { to - o.bottom } else { from } } }
+            // A bar takes more room than one or two lines would.
+            if to - from < CONTEXT { from = i; to = i }
+            for k in at..from { rows.push(both(k)) }
+            if to > from { rows.push(Row { left: .Some(from), hidden: to - from, at }) }
+            for k in to..i { rows.push(both(k)) }
+            continue
+        }
+        if !look.split || kind == LineKind.Same || kind == LineKind.Info { rows.push(both(i)); i += 1; continue }
+        let gone = i
+        while i < n && lines[i].kind == LineKind.Remove { i += 1 }
+        let came = i
+        while i < n && lines[i].kind == LineKind.Add { i += 1 }
+        // Matched lines face each other. What lies between two matches fills up from the top.
+        let l = gone
+        let r = came
+        while l < came || r < i {
+            let l1 = l
+            while l1 < came && lines[l1].pair.is_none() { l1 += 1 }
+            let r1 = if l1 < came { lines[l1].pair ?? i } else { i }
+            for k in 0..std.num.max(l1 - l, r1 - r) {
+                rows.push(Row { left: if l + k < l1 { .Some(l + k) } else { .None }, right: if r + k < r1 { .Some(r + k) } else { .None } })
+            }
+            if l1 < came { rows.push(Row { left: .Some(l1), right: .Some(r1) }); l = l1 + 1; r = r1 + 1 } else { l = came; r = i }
+        }
+    }
+    rows
+}
+
+priv fn both(i: u64) -> Row { Row { left: .Some(i), right: .Some(i) } }
+
+/// The heading or declaration that hidden lines end in, like the trail in an editor.
+fn section_before(lines: Vec<Line>, end: u64, prose: bool) -> str {
+    for back in 0..std.num.min(end, 4000u64) {
+        let text = lines[end - 1 - back].text
+        if text.is_empty() { continue }
+        let b = text.byte(0)
+        let starts = if prose { b == 35 } else { (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 }
+        if starts && !text.starts_with("import ") { return text.trim() }
+    }
+    ""
 }

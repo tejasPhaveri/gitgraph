@@ -1,12 +1,8 @@
 namespace dal_gitgraph
 
-fn panel_title(mut v: ui.View<Msg>, title: str, symbol: str, ink: u32 = ACCENT) {
-    v.row("header", ui.Box { gap: 10.0, align: .Center, pad: ui.Insets { left: 19.0, right: 13.0 },
-            h: .Fixed(53.0) }) { mut v =>
-        if !(std.os.target() is .Linux) || linux_drawn_icon(symbol) {
-            icon(mut v, "image", symbol, "▸", ink, 20.0, 15.0)
-        }
-        bounded(mut v, "title", title, 356.0, TEXT, 16.0, ui.FACE_SEMIBOLD)
+fn panel_title(mut v: ui.View<Msg>, title: str, ink: u32 = TEXT) {
+    v.row("header", ui.Box { align: .Center, pad: ui.Insets { left: 18.0, right: 10.0 }, h: .Fixed(42.0) }) { mut v =>
+        bounded(mut v, "title", title, 400.0, ink, 14.0, ui.FACE_SEMIBOLD)
         v.describe_heading()
         v.space()
         glyph_button(mut v, "close", "xmark", "×", .Escape, SOFT, 26.0)
@@ -14,24 +10,10 @@ fn panel_title(mut v: ui.View<Msg>, title: str, symbol: str, ink: u32 = ACCENT) 
     hline(mut v, "header-border")
 }
 
-fn menu_item(mut v: ui.View<Msg>, key: str, title: str, symbol: str, move msg: Msg,
-        rgb: u32 = TEXT, end: str = "") {
-    v.row(key, ui.Box { h: .Fixed(34.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(9.0, 0.0),
-            style: hot(mut v) }) { mut v =>
-        if !(std.os.target() is .Linux) || symbol == "checkmark" || symbol == "checkmark.circle.fill" {
-            icon(mut v, "icon", symbol, "›", if rgb == TEXT { MUTED } else { rgb }, 18.0, 12.5)
-        }
-        bounded(mut v, "name", title, if end.is_empty() { 375.0 } else { 260.0 }, rgb, 13.0, ui.FACE_MEDIUM)
-        v.space()
-        if !end.is_empty() { bounded(mut v, "hint", end, 118.0, MUTED, 11.5) }
-    }
-    v.on_click(move msg)
-}
-
 fn projects_panel(s: State, mut v: ui.View<Msg>) {
-    panel_title(mut v, "Projects", "square.stack.3d.up")
+    panel_title(mut v, "Projects")
     v.col("content", ui.Box { gap: 12.0, pad: ui.Insets.xy(19.0, 17.0) }) { mut v =>
-        button(mut v, "choose", "Open repository…", .Choose, .Bright, "folder", 35.0, true)
+        button(mut v, "choose", "Open repository…", .Choose, .Bright, "folder", 30.0, true)
         v.row("path", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
             text_input(mut v, "input", "Path to a working tree", s.location, .Locate)
             button(mut v, "submit", "Open", .OpenLocation, if s.location.is_empty() { .Dim } else { .Plain })
@@ -66,204 +48,6 @@ fn projects_panel(s: State, mut v: ui.View<Msg>) {
                     recents(mut v, closed, 10, 432.0)
                 }
             }
-        }
-    }
-}
-
-fn repository_panel(p: Project, mut v: ui.View<Msg>) {
-    let r = p.repo
-    panel_title(mut v, filename(r.root), "folder")
-    v.col("items", ui.Box { pad: ui.Insets.all(12.0), gap: 4.0 }) { mut v =>
-        menu_item(mut v, "refresh", "Refresh", "arrow.clockwise", .Refresh, TEXT, shortcut("R"))
-        if !r.remotes.is_empty() {
-            menu_item(mut v, "fetch", "Fetch", "arrow.triangle.2.circlepath", .Run(.Fetch))
-            if !r.upstream.is_empty() {
-                menu_item(mut v, "pull", "Pull…", "arrow.down", .Start(.Pull, r.upstream.clone()), TEXT, r.upstream)
-            }
-            if !r.branch.is_empty() && !r.oid.is_empty() {
-                menu_item(mut v, "push", "Push…", "arrow.up", .Start(.Push, ""), TEXT, r.branch)
-            }
-        }
-        hline(mut v, "git-rule")
-        if p.page != Page.Changes && (!r.stashes.is_empty() || !r.changes.is_empty()) {
-            menu_item(mut v, "stashes", "Stashes", "tray", .Show(.Stashes), TEXT,
-                if r.stashes.is_empty() { "" } else { "${r.stashes.len()}" })
-        }
-        menu_item(mut v, "reveal", reveal_title(), "folder", .Reveal(r.root.clone()))
-        hline(mut v, "app-rule")
-        menu_item(mut v, "projects", "Projects", "square.stack.3d.up", .Show(.Projects), TEXT, shortcut("T"))
-        menu_item(mut v, "keys", "Keyboard shortcuts", "keyboard", .Show(.Help), TEXT, shortcut("/"))
-    }
-}
-
-fn shortcut(key: str) -> str {
-    if std.os.target() is .MacOs { "⌘$key" } else { "Ctrl $key" }
-}
-
-fn reveal_title() -> str {
-    match std.os.target() {
-        .Windows => "Show in Explorer"
-        .MacOs => "Show in Finder"
-        _ => "Open in file manager"
-    }
-}
-
-fn branches_panel(s: State, p: Project, mut v: ui.View<Msg>) {
-    let r = p.repo
-    let linking = s.panel == Panel.TreeBranches
-    panel_title(mut v, if linking { "Use existing branch" } else { "Branches & tags" }, "arrow.triangle.branch")
-    let needle = std.text.lower(s.find_ref.trim())
-    let rows: Vec<u64> = []
-    // Size by available rows before searching to keep the text field stationary.
-    let available: f32 = 0.0
-    for i in 0..r.refs.len() {
-        let ref = r.refs[i]
-        if linking && !r.can_link(ref) { continue }
-        available += 36.0
-        if !needle.is_empty() && !std.text.lower(ref.name).contains(needle) { continue }
-        rows.push(i)
-    }
-    v.col("content", ui.Box { gap: 11.0, pad: ui.Insets.xy(16.0, 15.0) }) { mut v =>
-        text_input(mut v, "filter", if linking { "Find a local branch" } else { "Find a branch or tag" }, s.find_ref, .Filter)
-        if !linking {
-            for kind in [RefKind.Local, RefKind.Remote, RefKind.Tag] {
-                for ref in r.refs { if ref.kind == kind { available += 32.0; break } }
-            }
-        }
-        let list_h = std.num.clamp(available, 40.0, std.num.min(394.0, v.height() - 242.0))
-        v.scroll("matches-$needle", ui.Box { h: .Fixed(list_h), gap: 2.0 }) { mut v =>
-            for kind in [RefKind.Local, RefKind.Remote, RefKind.Tag] {
-                let first = true
-                for i in rows {
-                    let ref = r.refs[i]
-                    if ref.kind != kind { continue }
-                    if !linking && first {
-                        v.row(ref_name(kind), ui.Box { h: .Fixed(30.0), pad: ui.Insets.xy(9.0, 0.0), align: .Center }) { mut v =>
-                            label(mut v, "name", ref_name(kind), MUTED, 12.0, ui.FACE_SEMIBOLD)
-                        }
-                    }
-                    first = false
-                    let current = ref.kind == RefKind.Local && ref.name == r.branch
-                    let tree = if ref.kind == RefKind.Local { r.tree_for(ref.name) } else { "" }
-                    let hint = if current { "Current" } else if !tree.is_empty() { "Worktree" } else { short_id(ref.oid) }
-                    menu_item(mut v, "result-$i", ref.name, if current { "checkmark" } else { ref_symbol(ref.kind) },
-                        if linking { .Start(.LinkTree, ref.name.clone()) } else { .Branch(i) },
-                        if current { ACCENT } else { TEXT }, hint)
-                }
-            }
-            if rows.is_empty() {
-                let message = if linking && needle.is_empty() { "All local branches are in use." }
-                    else if needle.is_empty() { "No branches or tags yet." } else { "No matches" }
-                paragraph(mut v, "empty", message, MUTED)
-            }
-        }
-        hline(mut v, "bottom")
-        v.row("tools", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
-            if linking {
-                button(mut v, "back", "Back to new worktree", .Show(.Form), .Quiet, "chevron.left")
-            } else {
-                if !p.filter.is_empty() { button(mut v, "all", "All branches", .Filter(""), .Quiet, "clock") }
-                v.space()
-                button(mut v, "new", "New branch", .Start(.Create, "HEAD"), .Bright, "plus")
-            }
-        }
-    }
-}
-
-fn branch_panel(s: State, p: Project, mut v: ui.View<Msg>) {
-    let r = p.repo
-    if s.selected_ref >= r.refs.len() { panel_title(mut v, "Reference unavailable", "info.circle"); return }
-    let ref = r.refs[s.selected_ref]
-    let local = ref.kind == RefKind.Local
-    let current = local && ref.name == r.branch
-    let other = if local && !current { r.tree_for(ref.name) } else { "" }
-    panel_title(mut v, ref.name, ref_symbol(ref.kind), ref_ink(ref.kind))
-    v.col("items", ui.Box { pad: ui.Insets.all(10.0), gap: 2.0 }) { mut v =>
-        v.row("identity", ui.Box { h: .Fixed(34.0), gap: 7.0, pad: ui.Insets.xy(9.0, 0.0), align: .Center }) { mut v =>
-            let desc = if current { "Checked out" } else if local { "Local branch" }
-                else if ref.kind == RefKind.Tag { "Tag" } else { "Remote branch" }
-            badge(mut v, "state", desc, if current { ACCENT } else { ref_ink(ref.kind) })
-            mono(mut v, "id", short_id(ref.oid))
-            v.space()
-            if !ref.upstream.is_empty() { bounded(mut v, "tracking", ref.upstream, 158.0, MUTED, 11.0) }
-        }
-        if !other.is_empty() {
-            menu_item(mut v, "tree", "Open existing worktree", "square.stack.3d.up", .Open(other.clone()), ACCENT, filename(other))
-        } else if local && !current {
-            menu_item(mut v, "switch", "Switch to branch…", "arrow.right.arrow.left", .Start(.Switch, ref.name.clone()), ACCENT)
-            menu_item(mut v, "existing", "Open in a new worktree…", "square.stack.3d.up", .Start(.LinkTree, ref.name.clone()))
-        } else if ref.kind == RefKind.Remote {
-            menu_item(mut v, "track", "Check out tracking branch…", "arrow.down.circle", .Start(.Track, ref.full.clone()), ACCENT)
-        } else if ref.kind == RefKind.Tag {
-            menu_item(mut v, "checkout", "Check out tag…", "arrow.right.circle", .Start(.Detach, ref.oid.clone()))
-        }
-        menu_item(mut v, "history", "Show history", "clock", .Filter(ref.full.clone()))
-        menu_item(mut v, "tip", "Inspect commit", "doc.text.magnifyingglass", .Select(ref.oid.clone()))
-        menu_item(mut v, "create", "Create branch from here…", "arrow.triangle.branch", .Start(.Create, ref.full.clone()))
-        menu_item(mut v, "new-tree", "Create worktree with new branch…", "folder.badge.plus", .Start(.NewTree, ref.full.clone()))
-        if !current && !r.oid.is_empty() {
-            hline(mut v, "join-rule")
-            menu_item(mut v, "merge", "Merge into current branch…", "arrow.triangle.merge", .Start(.Merge, ref.full.clone()), TEXT, r.head())
-            if !r.branch.is_empty() {
-                menu_item(mut v, "rebase", "Rebase current branch onto this…", "arrow.triangle.swap", .Start(.Rebase, ref.full.clone()), TEXT, r.head())
-            }
-        }
-        hline(mut v, "manage-rule")
-        menu_item(mut v, "copy", "Copy name", "doc.on.doc", .Copy(ref.name.clone()))
-        if local && other.is_empty() {
-            menu_item(mut v, "rename", "Rename branch…", "pencil", .Start(.Rename, ref.name.clone()))
-            if !current { menu_item(mut v, "delete", "Delete local branch…", "trash", .Start(.Delete, ref.name.clone()), RED) }
-        }
-    }
-}
-
-fn commit_panel(s: State, p: Project, mut v: ui.View<Msg>) {
-    let oid = s.selected_oid
-    panel_title(mut v, "Commit ${short_id(oid)}", "clock")
-    v.col("items", ui.Box { pad: ui.Insets.all(11.0), gap: 3.0 }) { mut v =>
-        let merge = false
-        for c in p.repo.log { if c.oid == oid { merge = c.parents.len() > 1; break } }
-        if p.detail.oid != oid {
-            menu_item(mut v, "inspect", "Show commit details", "doc.text", .Select(oid.clone()))
-            menu_item(mut v, "compare", "Compare with another commit…", "arrow.left.arrow.right", .Compare(oid.clone()))
-            menu_item(mut v, "copy", "Copy full commit ID", "doc.on.doc", .Copy(oid.clone()))
-            hline(mut v, "divider")
-        }
-        menu_item(mut v, "branch", "Create branch here…", "arrow.triangle.branch", .Start(.Create, oid.clone()))
-        menu_item(mut v, "worktree", "New worktree from here…", "square.stack.3d.up", .Start(.NewTree, oid.clone()))
-        menu_item(mut v, "tag", "Create tag…", "tag", .Start(.Tag, oid.clone()))
-        menu_item(mut v, "detach", "Check out detached…", "arrow.right.circle", .Start(.Detach, oid.clone()))
-        if !merge {
-            if p.repo.oid != oid { menu_item(mut v, "pick", "Cherry-pick…", "plus.circle", .Start(.Pick, oid.clone())) }
-            menu_item(mut v, "revert", "Revert commit…", "arrow.uturn.backward", .Start(.Revert, oid.clone()))
-        }
-    }
-}
-
-fn stashes_panel(p: Project, mut v: ui.View<Msg>) {
-    let r = p.repo
-    panel_title(mut v, "Stashes", "tray")
-    v.col("content", ui.Box { gap: 10.0, pad: ui.Insets.all(16.0) }) { mut v =>
-        if r.stashes.is_empty() {
-            paragraph(mut v, "empty", "No stashes in this repository. Save tracked and untracked changes here to switch branches with a clean working tree.")
-        } else {
-            v.scroll("stashes", ui.Box { h: .Fixed(std.num.min(v.height() - 256.0, std.num.min(340.0, 78.0 * r.stashes.len().to_f32()))) }) { mut v =>
-                for i in 0..r.stashes.len() {
-                    let stash = r.stashes[i]
-                    v.row_ix(i, ui.Box { gap: 9.0, align: .Center, h: .Fixed(74.0) }) { mut v =>
-                        v.col("info", ui.Box { gap: 7.0 }) { mut v =>
-                            v.on_click(.Select(stash.oid.clone()))
-                            mono(mut v, "id", stash.name, LILAC)
-                            bounded(mut v, "subject", stash.subject, 316.0, TEXT)
-                        }
-                        button(mut v, "apply", "Apply…", .Start(.ApplyStash, stash.oid.clone()), .Plain, "arrow.down")
-                    }
-                    hline(mut v, "line-$i")
-                }
-            }
-        }
-        if !r.changes.is_empty() {
-            button(mut v, "stash", "Stash changes…", .Start(.Stash, ""), .Bright, "tray.and.arrow.down", 34.0, true)
         }
     }
 }

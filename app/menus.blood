@@ -1,0 +1,198 @@
+namespace dal_gitgraph
+
+/// One line of a menu. An empty title draws a divider.
+struct Item {
+    title: str = ""
+    msg: Msg = .Tick
+    danger: bool = false
+    checked: bool = false
+}
+
+priv fn item(title: str, move msg: Msg, danger: bool = false, checked: bool = false) -> Item {
+    Item { title: title.clone(), msg, danger, checked }
+}
+
+fn branch_items(s: State, p: Project) -> Vec<Item> {
+    let r = p.repo
+    let list: Vec<Item> = []
+    if s.selected_ref >= r.refs.len() { return list }
+    let ref = r.refs[s.selected_ref]
+    let local = ref.kind == RefKind.Local
+    let remote = ref.kind == RefKind.Remote
+    let current = local && ref.name == r.branch
+    let tree = if local && !current { r.tree_for(ref.name) } else { "" }
+    if !tree.is_empty() { list.push(item("Open its worktree in a tab", .Open(tree))) }
+    else if !current { list.push(item(if ref.kind == RefKind.Tag { "Checkout Tag…" } else { "Checkout Branch" }, .Checkout(s.selected_ref))) }
+    if local {
+        list.push(item("Rename Branch…", .Start(.Rename, ref.name.clone())))
+        if !current && r.tree_for(ref.name).is_empty() {
+            list.push(item("Delete Branch…", .Start(.Delete, ref.name.clone()), true))
+        }
+    }
+    if remote { list.push(item("Delete Remote Branch…", .Start(.DeleteRemote, ref.full.clone()), true)) }
+    if !current && !r.oid.is_empty() {
+        list.push(Item {})
+        list.push(item("Merge into current branch…", .Start(.Merge, ref.full.clone())))
+        if remote && !r.branch.is_empty() { list.push(item("Pull into current branch…", .Start(.Pull, ref.full.clone()))) }
+        if !r.branch.is_empty() { list.push(item("Rebase current branch on this…", .Start(.Rebase, ref.full.clone()))) }
+    }
+    if current && !r.remotes.is_empty() { list.push(item("Push Branch…", .Start(.Push, ""))) }
+    if ref.kind != RefKind.Tag && !r.remotes.is_empty() {
+        list.push(Item {})
+        let made = pull_for(p.pulls, r.head_name(ref))
+        if made is .Some(pull) { list.push(item("Open Pull Request #${pull.number}", .OpenUrl(pull.url.clone()))) }
+        let open = if made is .Some(pull) { pull.is_open() } else { false }
+        if !open { list.push(item("Create Pull Request…", .Start(.OpenPull, ref.full.clone()))) }
+    }
+    list.push(Item {})
+    let picked = p.scope.refs.contains(ref.full)
+    list.push(item(if picked { "Unselect in Branches Dropdown" } else { "Select in Branches Dropdown" }, .ToggleRef(ref.full.clone())))
+    list.push(Item {})
+    list.push(item(if ref.kind == RefKind.Tag { "Copy Tag Name to Clipboard" } else { "Copy Branch Name to Clipboard" }, .Copy(ref.name.clone())))
+    list
+}
+
+/// The same choices for every commit, in the same places.
+fn commit_items(s: State, p: Project) -> Vec<Item> {
+    let oid = s.selected_oid
+    let subject = ""
+    for c in p.repo.log { if c.oid == oid { subject = c.subject.clone(); break } }
+    for c in p.found { if c.oid == oid { subject = c.subject.clone(); break } }
+    [
+        item("Add Tag…", .Start(.Tag, oid.clone()))
+        item("Create Branch…", .Start(.Create, oid.clone()))
+        Item {}
+        item("Checkout…", .Start(.Detach, oid.clone()))
+        item("Cherry Pick…", .Start(.Pick, oid.clone()))
+        item("Revert…", .Start(.Revert, oid.clone()))
+        Item {}
+        item("Merge into current branch…", .Start(.Merge, oid.clone()))
+        item("Rebase current branch on this Commit…", .Start(.Rebase, oid.clone()))
+        item("Reset current branch to this Commit…", .Start(.Reset, oid.clone()))
+        Item {}
+        item("Copy Commit Hash to Clipboard", .Copy(oid.clone()))
+        item("Copy Commit Subject to Clipboard", .Copy(subject))
+    ]
+}
+
+fn column_items(s: State) -> Vec<Item> {
+    let list: Vec<Item> = []
+    for c in [Column.Graph, .Date, .Author, .Commit] {
+        list.push(item(c.title(), .ToggleColumn(c), false, !s.layout.hides(c)))
+    }
+    list.push(Item {})
+    list.push(item("Reset columns", .ResetColumns))
+    list
+}
+
+fn popover_style(mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style { radius: 4.0, bg: .Some(color(MENU)), border_w: 1.0, border: .Some(color(OUTLINE)), clip_children: true,
+        shadow_blur: 14.0, shadow_alpha: 0.4, shadow_dy: 4.0 })
+}
+
+fn item_list(list: Vec<Item>, checks: bool, mut v: ui.View<Msg>) {
+    for i in 0..list.len() {
+        let it = list[i]
+        if it.title.is_empty() {
+            v.col_ix(i, ui.Box { h: .Fixed(9.0), pad: ui.Insets.xy(0.0, 4.0) }) { mut v => hline(mut v, "line") }
+            continue
+        }
+        v.row_ix(i, ui.Box { h: .Fixed(26.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0), gap: 8.0, style: hot(mut v, false, 0.0) }) { mut v =>
+            v.on_click(it.msg.clone())
+            if checks { tick(mut v, it.checked) }
+            label(mut v, "title", it.title, if it.danger { RED } else { TEXT }, 13.0)
+        }
+    }
+}
+
+fn tick(mut v: ui.View<Msg>, on: bool) {
+    if on { icon(mut v, "check", "checkmark", "✓", SOFT, 14.0, 11.0) }
+    else { v.spacer("check", .Fixed(14.0), .Fixed(14.0)) }
+}
+
+/// The rows of a dropdown stay open while several are chosen, as in the graph's toolbar.
+fn choice(mut v: ui.View<Msg>, key: str, title: str, width: f32, on: bool, move msg: Msg, note: str = "") {
+    v.row(key, ui.Box { h: .Fixed(28.0), align: .Center, pad: ui.Insets.xy(9.0, 0.0), gap: 8.0, style: hot(mut v, on, 0.0) }) { mut v =>
+        v.on_click(move msg)
+        tick(mut v, on)
+        bounded(mut v, "title", title, width - 64.0 - if note.is_empty() { 0.0 } else { 40.0 }, if on { TEXT } else { SOFT })
+        if !note.is_empty() { v.space(); label(mut v, "note", note, MUTED, 12.0) }
+    }
+}
+
+fn branch_choices(s: State, p: Project, width: f32, mut v: ui.View<Msg>) {
+    let needle = std.text.lower(s.find_ref.trim())
+    text_input(mut v, "filter", "Filter Branches…", s.find_ref, .Filter, 26.0)
+    v.scroll("list-$needle", ui.Box { h: .Fill }) { mut v =>
+        if needle.is_empty() { choice(mut v, "all", "Show All", width, p.scope.refs.is_empty(), .ShowAll) }
+        let seen = false
+        for kind in [RefKind.Local, RefKind.Remote, RefKind.Tag] {
+            for i in 0..p.repo.refs.len() {
+                let ref = p.repo.refs[i]
+                if ref.kind != kind || (kind == RefKind.Remote && p.scope.hide_remotes) { continue }
+                if !needle.is_empty() && !std.text.lower(ref.name).contains(needle) { continue }
+                seen = true
+                choice(mut v, "ref-$i", ref.name, width, p.scope.refs.contains(ref.full), .ToggleRef(ref.full.clone()),
+                    if kind == RefKind.Tag { "tag" } else { "" })
+            }
+        }
+        if !seen { nothing(mut v, "No matching branches") }
+    }
+}
+
+fn author_choices(s: State, p: Project, width: f32, mut v: ui.View<Msg>) {
+    let needle = std.text.lower(s.find_ref.trim())
+    text_input(mut v, "filter", "Filter Authors…", s.find_ref, .Filter, 26.0)
+    v.scroll("list-$needle", ui.Box { h: .Fill }) { mut v =>
+        if needle.is_empty() { choice(mut v, "all", "Show All", width, p.scope.authors.is_empty(), .AllAuthors) }
+        let seen = false
+        for i in 0..p.authors.len() {
+            let a = p.authors[i]
+            if !needle.is_empty() && !std.text.lower(a.name).contains(needle) { continue }
+            seen = true
+            choice(mut v, "author-$i", a.name, width, p.scope.authors.contains(a.name), .ToggleAuthor(a.name.clone()), "${a.count}")
+        }
+        if !seen && !p.authors.is_empty() { nothing(mut v, "No matching authors") }
+    }
+}
+
+fn nothing(mut v: ui.View<Msg>, text: str) {
+    v.row("nothing", ui.Box { h: .Fixed(28.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v => label(mut v, "text", text, MUTED) }
+}
+
+/// Clicking or right-clicking anywhere else closes the menu and does nothing more.
+fn popover(s: State, mut v: ui.View<Msg>) {
+    let p = s.projects[s.active]
+    let vw = v.width()
+    let vh = v.height()
+    let list = match s.panel {
+        .BranchMenu => branch_items(s, p)
+        .CommitMenu => commit_items(s, p)
+        .ColumnMenu => column_items(s)
+        _ => []
+    }
+    let drop = s.panel == Panel.Branches || s.panel == Panel.Authors
+    let w: f32 = if drop { std.num.max(s.spot.w, 220.0) } else if s.panel == Panel.ColumnMenu { 170.0 } else { 284.0 }
+    let h: f32 = 10.0
+    if drop {
+        let rows = if s.panel == Panel.Authors { p.authors.len() } else { p.repo.refs.len() }
+        h = std.num.min(rows.to_f32() * 28.0 + 68.0, std.num.min(326.0, vh - s.spot.y - 8.0))
+    } else { for it in list { h += if it.title.is_empty() { 9.0 } else { 26.0 } } }
+    let x = std.num.clamp(s.spot.x, 4.0, std.num.max(4.0, vw - w - 4.0))
+    let y = std.num.clamp(s.spot.y, 4.0, std.num.max(4.0, vh - h - 4.0))
+    let clear = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.clear()) })
+    v.col("popover", ui.Box { h: .Fill, pad: ui.Insets { left: x, top: y }, style: clear }) { mut v =>
+        v.on_click(.Escape)
+        v.col("sheet", ui.Box { w: .Fixed(w), h: .Fixed(h), pad: if drop { ui.Insets.all(3.0) } else { ui.Insets.xy(0.0, 4.0) },
+                gap: if drop { 3.0 } else { 0.0 }, style: popover_style(mut v) }) { mut v =>
+            v.on_click(.Tick)
+            keys(s, mut v)
+            match s.panel {
+                .Branches => branch_choices(s, p, w, mut v)
+                .Authors => author_choices(s, p, w, mut v)
+                _ => item_list(list, s.panel == Panel.ColumnMenu, mut v)
+            }
+        }
+    }
+    v.on_input { move e => if e.kind is .Down { button: .Right, .. } { .Send(.Escape) } else { .Pass } }
+}

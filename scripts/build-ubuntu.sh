@@ -61,10 +61,11 @@ Architecture: $arch
 Maintainer: Tejas Haveri <206373931+tejasPhaveri@users.noreply.github.com>
 Installed-Size: $size
 Depends: git (>= 2.39), ca-certificates, libc6 (>= 2.39), libgcc-s1, libwayland-client0, libxcb1, libxcb-randr0, libxkbcommon0, libfontconfig1, libfreetype6, libharfbuzz0b, fonts-dejavu-core, libvulkan1, mesa-vulkan-drivers, xdg-utils, zenity
+Recommends: gh
 Homepage: https://github.com/DevAccel-Labs/DAL-gitgraph
 Description: Desktop Git client with graphical history
- Inspect branch history, manage linked worktrees, review diffs and stage
- files or individual hunks using the system Git executable.
+ Inspect branch history, search every commit, review diffs, manage branches
+ and open GitHub pull requests using the system Git executable.
 END
 deb="dal-gitgraph_${version}_${arch}.deb"
 dpkg-deb --root-owner-group -Zxz -z5 --build "$pkg" "$stage/$deb"

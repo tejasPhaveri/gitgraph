@@ -1,0 +1,108 @@
+namespace dal_gitgraph
+
+/// The name and email in the user's global Git configuration.
+@derive(Eq)
+struct Identity {
+    name: str = ""
+    email: str = ""
+}
+
+priv fn global_value(g: Git, root: str, key: str) -> str needs { std.sys.Process } {
+    // Git exits with an error when the key has no value.
+    (execute(g, root, ["config", "--global", "--get", key.clone()]) ?? "").trim()
+}
+
+fn read_identity(g: Git, root: str) -> Identity needs { std.sys.Process } {
+    Identity { name: global_value(g, root, "user.name"), email: global_value(g, root, "user.email") }
+}
+
+fn save_identity(g: Git, root: str, who: Identity) needs { std.sys.Process } fails { Problem } {
+    let name = who.name.trim()
+    let email = who.email.trim()
+    if name.is_empty() || email.is_empty() { fail Problem { message: "Enter both a name and an email." } }
+    if !email.contains("@") || email.contains(" ") { fail Problem { message: "Enter a valid email address." } }
+    let old = read_identity(g, root)
+    if old.name != name { let _ = execute(g, root, ["config", "--global", "user.name", name])? }
+    if old.email != email { let _ = execute(g, root, ["config", "--global", "user.email", email])? }
+}
+
+/// Where pull requests from one repository go, unless its default branch will do.
+@derive(std.Json, Eq)
+struct Destination {
+    root: str = ""
+    branch: str = ""
+}
+
+fn State.destination(s: State, r: Snapshot) -> str {
+    for d in s.destinations { if d.root == r.root { return d.branch.clone() } }
+    r.default_branch.clone()
+}
+
+fn set_destination(mut s: State, root: str, branch: str) {
+    let kept = [d.clone() for d in s.destinations if d.root != root]
+    if !branch.is_empty() { kept.push(Destination { root: root.clone(), branch: branch.clone() }) }
+    s.destinations = move kept
+    s.persist = true
+}
+
+/// Remote branch names without the remote, once each.
+fn destination_names(r: Snapshot, needle: str) -> Vec<str> {
+    let names: Vec<str> = []
+    let text = std.text.lower(needle.trim())
+    for ref in r.refs {
+        if ref.kind != RefKind.Remote { continue }
+        let name = r.head_name(ref)
+        if std.text.lower(name).contains(text) && !names.contains(name) { names.push(name) }
+    }
+    names
+}
+
+/// Suggest branches while the typed name isn't one of them.
+fn destination_field(mut v: ui.View<Msg>, r: Snapshot, value: str, width: f32) {
+    v.col("base", ui.Box { gap: 6.0 }) { mut v =>
+        text_input(mut v, "input", "Choose a branch", value, .Base)
+        let names = destination_names(r, value)
+        if names.contains(value.trim()) || names.is_empty() { return }
+        let st = v.style(ui.Style { bg: .Some(color(BAR)), border: .Some(color(RULE)), border_w: 1.0, radius: 3.0, clip_children: true })
+        v.scroll("names", ui.Box { h: .Fixed(std.num.min(names.len().to_f32() * 26.0 + 2.0, 132.0)), style: st }) { mut v =>
+            for i in 0..std.num.min(names.len(), 60u64) {
+                v.row_ix(i, ui.Box { h: .Fixed(26.0), align: .Center, pad: ui.Insets.xy(9.0, 0.0), style: hot(mut v, false, 0.0) }) { mut v =>
+                    v.on_click(.Input(.Base, names[i].clone()))
+                    bounded(mut v, "name", names[i], width - 24.0, SOFT)
+                }
+            }
+        }
+    }
+}
+
+priv fn setting(mut v: ui.View<Msg>, key: str, title: str) {
+    label(mut v, key, title, SOFT, 12.5)
+}
+
+fn settings_panel(s: State, p: Project, mut v: ui.View<Msg>) {
+    let r = p.repo
+    panel_title(mut v, "Settings")
+    v.col("content", ui.Box { pad: ui.Insets.xy(18.0, 16.0), gap: 8.0 }) { mut v =>
+        label(mut v, "git", "Git identity", TEXT, 13.0, ui.FACE_SEMIBOLD)
+        paragraph(mut v, "git-help", "Names you as the author of new commits, in every repository on this computer.", MUTED, 12.0)
+        setting(mut v, "name-label", "Name")
+        text_input(mut v, "name", "Your name", s.identity.name, .UserName)
+        setting(mut v, "email-label", "Email")
+        text_input(mut v, "email", "you@example.com", s.identity.email, .UserEmail)
+        space_y(mut v, "between", 6.0)
+        hline(mut v, "rule")
+        space_y(mut v, "after", 2.0)
+        label(mut v, "pulls", "Pull requests in ${filename(r.root)}", TEXT, 13.0, ui.FACE_SEMIBOLD)
+        paragraph(mut v, "pulls-help", if p.pulls_note.is_empty() { "New pull requests target this branch." } else { p.pulls_note.clone() },
+            if p.pulls_note.is_empty() { MUTED } else { GOLD }, 12.0)
+        setting(mut v, "base-label", "Destination branch")
+        destination_field(mut v, r, s.base, 440.0)
+        space_y(mut v, "end", 4.0)
+        v.row("actions", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            v.space()
+            button(mut v, "cancel", "Cancel", .Escape, .Plain)
+            let ready = !s.identity.name.trim().is_empty() && !s.identity.email.trim().is_empty()
+            button(mut v, "save", "Save", .SaveSettings, if ready { .Bright } else { .Dim })
+        }
+    }
+}

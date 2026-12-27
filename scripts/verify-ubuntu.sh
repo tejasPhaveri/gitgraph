@@ -37,11 +37,11 @@ render() {
 }
 render welcome
 render history --repo "$repo/../Guide" --repo "$repo"
-render inspector --repo "$repo" --commit 2
-render changes --repo "$repo" --changes
-render trees --repo "$repo" --worktrees
+render details --repo "$repo" --commit 2
 render branches --repo "$repo" --panel branches
-render menu --repo "$repo" --panel repository
+render menu --repo "$repo" --panel remote
+render settings --repo "$repo" --panel settings
+render split --repo "$repo" --commit 1 --panel split
 render shortcuts --repo "$repo" --panel help
 xvfb-run -a timeout 90 "$exe" --repo "$repo" --smoke-window --width 940 --height 590
 echo 'X11 window passed.'

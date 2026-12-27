@@ -1,118 +1,141 @@
 namespace dal_gitgraph
 
-fn ref_name(kind: RefKind) -> str {
-    match kind { .Local => "Local branches", .Remote => "Remote branches", .Tag => "Tags" }
-}
-
-fn ref_symbol(kind: RefKind) -> str {
-    match kind { .Local => "arrow.triangle.branch", .Remote => "cloud", .Tag => "tag" }
-}
-
-fn ref_ink(kind: RefKind) -> u32 {
-    match kind { .Local => BLUE, .Remote => LILAC, .Tag => GOLD }
-}
-
-fn branch_picker(r: Snapshot, mut v: ui.View<Msg>) {
-    v.row("branch", ui.Box { w: .Hug, h: .Fixed(31.0), gap: 7.0, align: .Center,
-            pad: ui.Insets.xy(8.0, 0.0), style: hot(mut v) }) { mut v =>
-        v.on_click(.Show(.Branches))
-        icon(mut v, "symbol", "arrow.triangle.branch", "⑂", ACCENT, 16.0, 13.0)
-        bounded(mut v, "head", r.head(), 142.0, TEXT, 13.0, ui.FACE_MEDIUM)
-        icon(mut v, "open", "chevron.down", "⌄", MUTED, 12.0, 10.0)
-    }
-    // Keep a quiet indication of unpublished or incoming commits. Open the
-    // remote commands on demand, without three more toolbar buttons.
-    if r.behind > 0 || r.ahead > 0 {
-        v.row("sync", ui.Box { gap: 5.0, w: .Hug, align: .Center, h: .Fixed(29.0),
-                pad: ui.Insets.xy(5.0, 0.0), style: hot(mut v) }) { mut v =>
-            v.on_click(.Show(.Repository))
-            if r.behind > 0 { label(mut v, "behind", "↓${r.behind}", GOLD, 12.5, ui.FACE_MEDIUM) }
-            if r.ahead > 0 { label(mut v, "ahead", "↑${r.ahead}", ACCENT, 12.5, ui.FACE_MEDIUM) }
-        }
-    }
-}
-
+/// Project tabs, flat like an editor's. The open one runs into the page below.
 fn tabs(s: State, mut v: ui.View<Msg>) {
     let width = v.width()
     let n = s.projects.len()
-    let p = s.projects[s.active]
-    let capacity = std.num.max(1u64, ((width - 448.0) / 151.0).to_u64())
+    let capacity = std.num.max(1u64, ((width - 330.0) / 170.0).to_u64())
     let first = if s.active >= capacity { s.active + 1 - capacity } else { 0u64 }
     let end = std.num.min(first + capacity, n)
     // The Mac host owns the traffic lights and a transparent drag region.
     // Keep all hit targets below that strip, with no second repository title.
-    let top: f32 = if std.os.target() is .MacOs { 25.0 } else { 9.0 }
-    v.row("tabs", ui.Box { pad: ui.Insets { left: 17.0, right: 15.0, top, bottom: 8.0 }, gap: 5.0,
-            h: .Fixed(top + 40.0), align: .Center, style: surface(mut v, BAR) }) { mut v =>
-        v.row("projects", ui.Box { w: .Fixed(32.0), h: .Fixed(31.0), align: .Center,
-                justify: .Center, style: hot(mut v) }) { mut v =>
-            mark(mut v, 24.0)
+    let top: f32 = if std.os.target() is .MacOs { 26.0 } else { 0.0 }
+    v.row("tabs", ui.Box { pad: ui.Insets { top, right: 12.0 }, h: .Fixed(top + 35.0), align: .Center, style: surface(mut v, BAR) }) { mut v =>
+        v.row("projects", ui.Box { w: .Fixed(44.0), h: .Fill, align: .Center, justify: .Center, style: hot(mut v, false, 0.0) }) { mut v =>
+            mark(mut v, 22.0)
         }
         v.on_click(.Show(.Projects))
         v.describe(0, "Projects and recent folders")
-        v.spacer("space", .Fixed(4.0), .Fixed(1.0))
+        vline(mut v, "first-rule")
         let used: f32 = 0.0
         for i in first..end {
-            let repo = s.projects[i].repo
-            let name = filename(repo.root)
+            let name = filename(s.projects[i].repo.root)
             let selected = i == s.active
-            let face = if selected { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }
-            let size = std.num.clamp(v.measure_text(name, ui.Font.sized(13.0, face)) + 51.0, 82.0, 146.0)
-            used += size + 5.0
-            let st = v.style(ui.Style { bg: .Some(if selected { color(HOVER) } else { ui.Color.clear() }),
-                radius: 7.0, hover_bg: .Some(color(RAISED)), clip_children: true })
-            v.row_ix(i, ui.Box { w: .Fixed(size), h: .Fixed(31.0), align: .Center,
-                    pad: ui.Insets { left: 12.0, right: 5.0 }, gap: 4.0, style: st }) { mut v =>
+            let size = std.num.clamp(v.measure_text(name, ui.Font.sized(13.0, ui.FACE_REGULAR)) + 52.0, 96.0, 168.0)
+            used += size + 1.0
+            let st = v.style(ui.Style { bg: .Some(color(if selected { BG } else { BAR })), hover_bg: .Some(color(BG)), clip_children: true })
+            v.row_ix(i, ui.Box { w: .Fixed(size), h: .Fill, align: .Center, pad: ui.Insets { left: 14.0, right: 6.0 }, gap: 4.0, style: st }) { mut v =>
                 let close = selected || v.hover_within(v.scope_id())
                 v.row("select", ui.Box { h: .Fill, align: .Center }) { mut v =>
                     v.on_click(.Activate(i))
-                    bounded(mut v, "name", name, size - 46.0, if selected { TEXT } else { MUTED }, 13.0, face)
+                    bounded(mut v, "name", name, size - 48.0, if selected { TEXT } else { MUTED })
                 }
-                if close { glyph_button(mut v, "close", "xmark", "×", .Close(i), MUTED, 21.0) }
+                if close { glyph_button(mut v, "close", "xmark", "×", .Close(i), SOFT, 21.0) }
             }
+            vline(mut v, "rule-$i")
         }
         if n > capacity { glyph_button(mut v, "all", "chevron.down", "⌄", .Show(.Projects), SOFT, 26.0) }
-        glyph_button(mut v, "open", "plus", "+", .Choose, MUTED)
+        v.spacer("gap", .Fixed(6.0), .Fixed(1.0))
+        glyph_button(mut v, "open", "plus", "+", .Choose, SOFT, 26.0)
         v.space()
-        let room = width - used - 423.0
+        let room = width - used - 130.0
         if room > 92.0 {
             if s.busy() && !s.refreshing { bounded(mut v, "busy", s.running, room, MUTED, 12.0) }
-            else if !s.note.is_empty() { bounded(mut v, "note", s.note, room, ACCENT, 12.0) }
+            else if !s.note.is_empty() { bounded(mut v, "note", s.note, room, SOFT, 12.0) }
         }
-        if p.loaded { branch_picker(p.repo, mut v) }
-        glyph_button(mut v, "options", "ellipsis", "…", .Show(.Repository), SOFT, 31.0)
-    }
-    hline(mut v, "tabs-border")
-}
-
-fn section(mut v: ui.View<Msg>, key: str, name: str, to: Page, active: Page, count: u64 = 0) {
-    let selected = active == to
-    let ink = if selected { TEXT } else { MUTED }
-    v.col(key, ui.Box { w: .Hug, h: .Fill, align: .Center, style: hot(mut v, false, 0.0) }) { mut v =>
-        v.on_click(.Go(to))
-        v.row("text", ui.Box { w: .Hug, h: .Fill, gap: 7.0, align: .Center, pad: ui.Insets.xy(3.0, 0.0) }) { mut v =>
-            label(mut v, "name", name, ink, 14.0, ui.FACE_SEMIBOLD)
-            if count > 0 { label(mut v, "number", "$count", ACCENT, 12.5, ui.FACE_SEMIBOLD) }
-        }
-        v.rect("line", ui.Box { h: .Fixed(2.0), style: surface(mut v, if selected { ACCENT } else { BG }) })
     }
 }
 
-fn navigation(p: Project, mut v: ui.View<Msg>) {
-    v.row("nav", ui.Box { h: .Fixed(51.0), gap: 22.0, align: .Center, pad: ui.Insets { left: 21.0, right: 16.0 } }) { mut v =>
-        section(mut v, "history", "History", .History, p.page)
-        section(mut v, "changes", "Changes", .Changes, p.page, p.repo.unique_count())
-        section(mut v, "trees", "Worktrees", .Worktrees, p.page)
+fn scope_label(full: str) -> str {
+    for prefix in ["refs/heads/", "refs/remotes/", "refs/tags/"] {
+        if full.starts_with(prefix) { return full.strip_prefix(prefix) ?? full.clone() }
+    }
+    full.clone()
+}
+
+/// Open below the control itself. A keyboard press has no position, so the
+/// panel then falls back to the toolbar's lower edge.
+priv fn dropdown(mut v: ui.View<Msg>, key: str, text: str, width: f32, panel: Panel, open: bool, help: str) {
+    let box = v.style(ui.Style { radius: 4.0, bg: .Some(color(0x262626)), border_w: 1.0, border: .Some(color(0x565656)),
+        hover_bg: .Some(color(0x303030)), clip_children: true })
+    v.row(key, ui.Box { w: .Fixed(width), h: .Fixed(26.0), align: .Center, pad: ui.Insets { left: 9.0, right: 6.0 }, style: box }) { mut v =>
+        bounded(mut v, "name", text, width - 34.0, TEXT)
         v.space()
-        match p.page {
-            .History => history_tools(p, mut v)
-            .Changes => if !p.repo.stashes.is_empty() || !p.repo.changes.is_empty() {
-                button(mut v, "stash", "Stashes", .Show(.Stashes), .Quiet, "tray")
+        icon(mut v, "open", if open { "chevron.up" } else { "chevron.down" }, "⌄", SOFT, 12.0, 9.0)
+    }
+    v.on_click(.Drop(panel, Spot { x: 300.0, y: 104.0, w: width }))
+    v.describe(0, help)
+    v.on_input { move e => if e.kind is .Down { button: .Left, .. } {
+        .Send(.Drop(panel, Spot { x: e.rect.x, y: e.rect.y + e.rect.h + 1.0, w: e.rect.w }))
+    } else { .Pass } }
+}
+
+priv fn summary(names: Vec<str>) -> str {
+    match names.len() { 0 => "Show All", 1 => scope_label(names[0]), n => "$n selected" }
+}
+
+priv fn remotes_toggle(p: Project, mut v: ui.View<Msg>) {
+    let shown = !p.scope.hide_remotes
+    let box = v.style(ui.Style { radius: 3.0, bg: .Some(color(0x262626)), border_w: 1.0, border: .Some(color(0x6c6c6c)) })
+    v.row("remotes", ui.Box { w: .Hug, h: .Fixed(26.0), gap: 7.0, align: .Center }) { mut v =>
+        v.row("box", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), align: .Center, justify: .Center, style: box }) { mut v =>
+            if shown { icon(mut v, "check", "checkmark", "✓", TEXT, 12.0, 9.5) }
+        }
+        label(mut v, "name", "Show Remote Branches", TEXT, 13.0, ui.FACE_SEMIBOLD)
+    }
+    v.on_click(.ToggleRemotes)
+    v.describe(0, if shown { "Hide remote branches" } else { "Show remote branches" })
+}
+
+fn toolbar(s: State, mut v: ui.View<Msg>) {
+    let p = s.projects[s.active]
+    let width = v.width()
+    // Search sits beside the filters, or takes their place in a narrow window.
+    let filters = !p.finding || width >= 1240.0
+    let spare = width - if p.finding { 1040.0 } else { 640.0 }
+    v.row("nav", ui.Box { h: .Fixed(41.0), pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        v.row("tools", ui.Box { gap: 6.0, h: .Fill, align: .Center }) { mut v =>
+            v.space()
+            if filters {
+                label(mut v, "branches", "Branches:", TEXT, 13.0, ui.FACE_SEMIBOLD)
+                dropdown(mut v, "scope", summary(p.scope.refs), std.num.clamp(spare * 0.5, 130.0, 342.0), .Branches,
+                    s.panel == Panel.Branches, "Choose the branches to show")
+                v.spacer("gap", .Fixed(8.0), .Fixed(1.0))
+                label(mut v, "authors", "Authors:", TEXT, 13.0, ui.FACE_SEMIBOLD)
+                dropdown(mut v, "people", summary(p.scope.authors), std.num.clamp(spare * 0.3, 110.0, 200.0), .Authors,
+                    s.panel == Panel.Authors, "Choose the authors to show")
+                v.spacer("space", .Fixed(8.0), .Fixed(1.0))
+                remotes_toggle(p, mut v)
             }
-            .Worktrees => if !p.repo.oid.is_empty() {
-                button(mut v, "new", "New worktree", .Start(.NewTree, "HEAD"), .Plain, "plus")
-            }
+            v.space()
+            if p.finding {
+                if p.searching() && p.found_for == p.search.trim() {
+                    let n = p.found.len()
+                    label(mut v, "count", if n == 0 { "No results" } else if n >= FOUND_LIMIT { "First $n" } else { "$n found" }, MUTED, 12.0)
+                }
+                v.row("find", ui.Box { w: .Fixed(334.0), align: .Center, gap: 4.0 }) { mut v =>
+                    text_input(mut v, "query", "Message, author, date or commit hash", p.search, .Search, 26.0)
+                    glyph_button(mut v, "clear", "xmark", "×", .ClearSearch, MUTED, 26.0)
+                }
+            } else { glyph_button(mut v, "search", "magnifyingglass", "⌕", .FocusSearch, SOFT, 26.0) }
+            glyph_button(mut v, "new", "plus", "+", .Start(.Create, "HEAD"), SOFT, 26.0)
+            glyph_button(mut v, "settings", "gearshape.fill", "⚙", .Show(.Settings), SOFT, 26.0)
+            if !p.repo.remotes.is_empty() { glyph_button(mut v, "fetch", "icloud.and.arrow.down", "↓", .Run(.Fetch), SOFT, 26.0) }
+            glyph_button(mut v, "refresh", "arrow.clockwise", "↻", .Refresh, SOFT, 26.0)
         }
     }
     hline(mut v, "nav-rule")
+}
+
+/// A merge or rebase that stopped on conflicts. Resolve and stage the files in
+/// an editor, then finish here.
+fn operation_bar(r: Snapshot, mut v: ui.View<Msg>) {
+    if r.operation.is_empty() { return }
+    v.row("operation", ui.Box { h: .Fixed(36.0), gap: 8.0, align: .Center, style: surface(mut v, 0x332b1c), pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
+        icon(mut v, "warning", "exclamationmark.triangle", "!", GOLD)
+        label(mut v, "text", "${r.operation} in progress", GOLD, 13.0, ui.FACE_SEMIBOLD)
+        v.space()
+        button(mut v, "abort", "Abort…", .Start(.AbortOp, r.operation.clone()), .Plain, "", 26.0)
+        button(mut v, "continue", "Continue…", .Start(.ContinueOp, r.operation.clone()), .Plain, "", 26.0)
+    }
 }

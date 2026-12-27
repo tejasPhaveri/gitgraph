@@ -1,25 +1,26 @@
 namespace dal_gitgraph
 
 // Surfaces and ink are specified in sRGB. The native renderer blends in linear space.
-const BG: u32 = 0x13161d
-const BAR: u32 = 0x101217
-const SIDEBAR: u32 = 0x181c24
-const RAISED: u32 = 0x20252f
-const HOVER: u32 = 0x272e3a
-const RULE: u32 = 0x2c323e
-const OUTLINE: u32 = 0x394150
-const TEXT: u32 = 0xf1f4f8
-const SOFT: u32 = 0xbec6d4
-const MUTED: u32 = 0x929daf
-const ACCENT: u32 = 0x70e3c1
-const INK: u32 = 0x102722
-const ACTIVE: u32 = 0x203e3c
-const BLUE: u32 = 0x82b7ff
-const LILAC: u32 = 0xbea1ff
-const GOLD: u32 = 0xefbc71
-const RED: u32 = 0xff8992
-const GREEN: u32 = 0x80dca0
-const TEAL: u32 = 0x61d1de
+const BG: u32 = 0x191919
+const BAR: u32 = 0x141414
+const SIDEBAR: u32 = 0x212121
+const RAISED: u32 = 0x1f1f1f
+const HOVER: u32 = 0x2a2a2a
+const RULE: u32 = 0x363636
+const OUTLINE: u32 = 0x515151
+const TEXT: u32 = 0xf0f0f0
+const SOFT: u32 = 0xcccccc
+const MUTED: u32 = 0x919191
+const ACCENT: u32 = 0x4daafc
+const ACTIVE: u32 = 0x37373d
+const BLUE: u32 = 0x6cb6ff
+const LILAC: u32 = 0xc792ea
+const GOLD: u32 = 0xe2c08d
+const RED: u32 = 0xf07178
+const GREEN: u32 = 0x73c991
+const LINK: u32 = 0x6cb0f7
+const MENU: u32 = 0x181818
+const BUTTON: u32 = 0x0078d4
 
 fn color(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
 
@@ -84,7 +85,7 @@ fn space_y(mut v: ui.View<Msg>, key: str, h: f32) { v.spacer(key, .Fixed(1.0), .
 fn hot(mut v: ui.View<Msg>, active: bool = false, radius: f32 = 6.0) -> ui.StyleId {
     v.style(ui.Style {
         bg: .Some(if active { color(ACTIVE) } else { ui.Color.clear() }),
-        hover_bg: .Some(color(if active { 0x284944 } else { HOVER })),
+        hover_bg: .Some(color(if active { 0x414148 } else { HOVER })),
         pressed_bg: .Some(color(OUTLINE)), radius, clip_children: true
     })
 }
@@ -106,19 +107,18 @@ fn glyph_button(mut v: ui.View<Msg>, key: str, symbol: str, fallback: str, move 
     }
     v.on_click(move msg)
     let name = match key {
-        "actions" | "more" | "options" => "More actions"
         "copy" => "Copy to clipboard"
         "wrap" => "Wrap long lines"
-        "find" => "Find a branch or tag"
-        "all" => "All projects"
+        "collapse" => "Collapse unchanged lines"
+        "down" => "Show 20 more lines above"
+        "up" => "Show 20 more lines below"
         "search" => "Search commits"
+        "new" => "New branch"
+        "settings" => "Settings"
+        "fetch" => "Fetch from remotes"
+        "refresh" => "Refresh"
         "clear" => "Close search"
-        "help" => "Keyboard shortcuts"
         "open" => "Open repository"
-        "reveal" => "Show folder"
-        "choose" => "Choose a parent folder"
-        "add" => "Create branch"
-        "toggle" => if symbol.starts_with("minus") { "Unstage file" } else { "Stage file" }
         _ => key.clone()
     }
     v.describe(0, name)
@@ -134,19 +134,19 @@ fn inline_icon(symbol: str) -> bool {
 fn button(mut v: ui.View<Msg>, key: str, title: str, move msg: Msg, tone: Tone = .Plain,
         symbol: str = "", height: f32 = 30.0, fill: bool = false) {
     let bg = match tone {
-        .Bright => color(ACCENT)
-        .Danger => color(0x4b2b34)
+        .Bright => color(BUTTON)
+        .Danger => color(0xa1262d)
         .Quiet => ui.Color.clear()
-        .Dim => color(0x222832)
-        .Plain => color(0x292f3b)
+        .Dim => color(0x222222)
+        .Plain => color(0x2a2a2a)
     }
-    let fg = match tone { .Bright => INK, .Danger => RED, .Dim => MUTED, .Quiet => SOFT, .Plain => TEXT }
-    let hover = match tone { .Bright => 0x92efd4, .Danger => 0x61313b, .Quiet => HOVER, _ => 0x384150 }
+    let fg = match tone { .Bright | .Danger => 0xffffff, .Dim => MUTED, .Quiet => SOFT, .Plain => TEXT }
+    let hover = match tone { .Bright => 0x1a88dc, .Danger => 0xb83239, .Quiet => HOVER, _ => 0x383838 }
     let st = v.style(ui.Style {
-        radius: 6.5, bg: .Some(bg),
+        radius: 3.0, bg: .Some(bg),
         border_w: if tone == Tone.Plain { 1.0 } else { 0.0 }, border: .Some(color(OUTLINE)),
         hover_bg: .Some(if tone == Tone.Dim { bg } else { color(hover) }),
-        pressed_bg: .Some(if tone == Tone.Bright { color(0x59c8a9) } else { color(OUTLINE) })
+        pressed_bg: .Some(if tone == Tone.Bright { color(0x0067b8) } else { color(OUTLINE) })
     })
     let padding = if height >= 34.0 { 14.0 } else if height < 27.0 { 7.0 } else { 10.0 }
     v.row(key, ui.Box { w: if fill { .Fill } else { .Hug }, h: .Fixed(height),
@@ -158,19 +158,10 @@ fn button(mut v: ui.View<Msg>, key: str, title: str, move msg: Msg, tone: Tone =
     if tone != Tone.Dim { v.on_click(move msg) } else { v.describe(ui.DISABLED, title) }
 }
 
-fn badge(mut v: ui.View<Msg>, key: str, value: str, ink: u32, symbol: str = "") {
-    let st = v.style(ui.Style { radius: 5.0, bg: .Some(tint(ink, 0.12)) })
-    v.row(key, ui.Box { w: .Hug, h: .Fixed(20.0), pad: ui.Insets.xy(6.0, 0.0),
-            style: st, gap: 4.0, align: .Center }) { mut v =>
-        if inline_icon(symbol) { icon(mut v, "type", symbol, "", ink, 12.0, 10.0) }
-        label(mut v, "name", value, ink, 11.0, ui.FACE_SEMIBOLD)
-    }
-}
-
 fn text_input(mut v: ui.View<Msg>, key: str, hint: str, text: str, f: Field, height: f32 = 32.0) {
     let style = v.style(ui.Style { bg: .Some(color(BAR)), border: .Some(color(OUTLINE)), border_w: 1.0,
-        hover_border: .Some(color(MUTED)), pressed_border: .Some(color(ACCENT)), radius: 6.0,
-        color: .Some(color(TEXT)), caret_ink: .Some(color(ACCENT)), pad: ui.Insets.xy(10.0, 5.0),
+        hover_border: .Some(color(MUTED)), pressed_border: .Some(color(BUTTON)), radius: 3.0,
+        color: .Some(color(if text.is_empty() { MUTED } else { TEXT })), caret_ink: .Some(color(ACCENT)), pad: ui.Insets.xy(8.0, 4.0),
         font: ui.Font.sized(13.0, ui.FACE_REGULAR), clip_children: true })
     v.field(key, hint, text, ui.FieldSpec { h: .Fixed(height), style }) { move value => Msg.Input(f, move value) }
 }
@@ -180,20 +171,29 @@ fn pen(rgb: u32, width: f32) -> ui.canvas.StrokeStyle {
     ui.canvas.StrokeStyle { width, ink: color(rgb), caps: ui.CAP_ROUND }
 }
 
+fn flat_pen(rgb: u32, width: f32) -> ui.canvas.StrokeStyle { ui.canvas.StrokeStyle { width, ink: color(rgb) } }
+
 fn dot(mut c: ui.canvas.Ctx, x: f32, y: f32, radius: f32, rgb: u32) {
     c.arc(pt(x, y), radius * 0.5, 0.0, 6.283185, pen(rgb, radius))
 }
 
-fn mark(mut v: ui.View<Msg>, size: f32) {
+/// The app's mark. scripts/icon.swift draws the same shapes for the Dock icon.
+fn mark(mut v: ui.View<Msg>, size: f32, bg: u32 = BAR) {
     v.canvas("mark", ui.Size { w: size, h: size }) { mut c, _ =>
-        let z = size / 32.0
-        c.line(pt(7.0*z, 6.0*z), pt(7.0*z, 26.0*z), pen(ACCENT, 3.1*z))
-        c.cubic_bezier(pt(7.0*z, 25.0*z), pt(7.0*z, 12.0*z), pt(25.0*z, 20.0*z), pt(25.0*z, 6.0*z), pen(LILAC, 3.1*z))
-        dot(mut c, 7.0*z, 6.0*z, 4.8*z, ACCENT)
-        dot(mut c, 7.0*z, 26.0*z, 4.8*z, ACCENT)
-        dot(mut c, 25.0*z, 6.0*z, 4.8*z, LILAC)
-        for x in [7.0f32, 25.0] { dot(mut c, x*z, 6.0*z, 1.9*z, BAR) }
-        dot(mut c, 7.0*z, 26.0*z, 1.9*z, BAR)
+        let z = size / 128.0
+        // Thin strokes fade at toolbar size.
+        let (w, r) = if size < 40.0 { (11.0 * z, 14.0 * z) } else { (8.5 * z, 11.0 * z) }
+        c.line(pt(28.0*z, 0.0), pt(28.0*z, 64.0*z), flat_pen(0x808080, w))
+        c.line(pt(28.0*z, 64.0*z), pt(28.0*z, 128.0*z), flat_pen(0x0085d9, w))
+        c.line(pt(64.0*z, 18.0*z), pt(64.0*z, 128.0*z), flat_pen(0xd9008f, w))
+        c.line(pt(100.0*z, 110.0*z), pt(100.0*z, 128.0*z), flat_pen(0x00d90a, w))
+        c.cubic_bezier(pt(28.0*z, 64.0*z), pt(28.0*z, 80.0*z), pt(36.0*z, 87.5*z), pt(50.0*z, 87.5*z), flat_pen(0x00d90a, w))
+        c.line(pt(50.0*z, 87.5*z), pt(78.0*z, 87.5*z), flat_pen(0x00d90a, w))
+        c.cubic_bezier(pt(78.0*z, 87.5*z), pt(92.0*z, 87.5*z), pt(100.0*z, 96.0*z), pt(100.0*z, 110.0*z), flat_pen(0x00d90a, w))
+        for (x, y, rgb) in [(28.0f32, 64.0f32, 0x0085d9u32), (64.0f32, 18.0f32, 0xd9008fu32), (100.0f32, 110.0f32, 0x00d90au32)] {
+            dot(mut c, x*z, y*z, r + 2.0*z, bg)
+            dot(mut c, x*z, y*z, r, rgb)
+        }
     }
 }
 

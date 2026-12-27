@@ -1,30 +1,14 @@
 namespace dal_gitgraph
 
-test "first branch and staged-content drift checks use the current index rather than the working copy" {
+test "a branch can be named before the first commit" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-index")?
+        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-first")?
         defer tmp.close_quiet()
         let g = git_host()
         let root = tmp.path()
         test_repo(g, root)?
         apply(g, root, .Create, "HEAD", "starting")?
         assert status(g, root)?.branch == "starting"
-        let path = tmp.join("version.txt")?
-        std.sys.write_text(path, "reviewed\n")?
-        apply(g, root, .StageAll)?
-        let stale = action(status(g, root)?, .Commit)
-        stale.value = "Would include a different blob"
-        std.sys.write_text(path, "changed by another client\n")?
-        apply(g, root, .StageAll)?
-        assert (try perform(g, root, stale)).is_err()
-        let now = status(g, root)?
-        assert now.oid.is_empty() && now.count(.Index) == 1
-        let actual = action(now, .Commit)
-        actual.value = "Save just the index"
-        std.sys.write_text(path, "new local edit\n")?
-        let _ = perform(g, root, actual)?
-        assert execute(g, root, ["show", "HEAD:version.txt"])? == "changed by another client\n"
-        assert std.sys.Fs.read_text(path)? == "new local edit\n"
     }
 }
 
@@ -37,29 +21,26 @@ test "merge conflict is reported with fresh state, abort restores the starting b
         test_repo(g, root)?
         let f = tmp.join("conflict")?
         std.sys.write_text(f, "base\n")?
-        apply(g, root, .StageAll)?
-        apply(g, root, .Commit, "", "base")?
+        commit_all(g, root, "base")?
         apply(g, root, .Create, "HEAD", "topic")?
         std.sys.write_text(f, "topic\n")?
-        apply(g, root, .StageAll)?
-        apply(g, root, .Commit, "", "one")?
+        commit_all(g, root, "one")?
         apply(g, root, .Switch, "main")?
         std.sys.write_text(f, "main\n")?
-        apply(g, root, .StageAll)?
-        apply(g, root, .Commit, "", "two")?
+        commit_all(g, root, "two")?
         let cmd = action(status(g, root)?, .Merge, "refs/heads/topic")
         let answer = do_job(g, Job { kind: .Change, root: root.clone(), action: .Some(cmd) })
         assert !answer.succeeded && !answer.problem.is_empty()
         let .Some(r) = answer.snapshot else { assert false; return }
         assert r.operation == "Merge" && r.changes.len() == 1 && r.changes[0].status == "U"
         apply(g, root, .AbortOp, "Merge")?
-        let after = read_repo(g, root, "", 30)?
+        let after = read_repo(g, root, Scope {}, 30)?
         assert after.operation.is_empty() && after.branch == "main"
         assert after.changes.is_empty() && std.sys.Fs.read_text(f)? == "main\n"
     }
 }
 
-test "cherry-pick, revert, rename preview, unstage rename and binary patches" {
+test "cherry-pick, revert, renamed files and binary patches" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-pick")?
         defer tmp.close_quiet()
@@ -68,13 +49,11 @@ test "cherry-pick, revert, rename preview, unstage rename and binary patches" {
         test_repo(g, root)?
         let file = tmp.join("old name.txt")?
         std.sys.write_text(file, "one\n")?
-        apply(g, root, .StageAll)?
-        apply(g, root, .Commit, "", "first")?
+        commit_all(g, root, "first")?
         let first = status(g, root)?.oid
         apply(g, root, .Create, "HEAD", "topic")?
         std.sys.write_text(file, "two\n")?
-        apply(g, root, .StageAll)?
-        apply(g, root, .Commit, "", "second")?
+        commit_all(g, root, "second")?
         let second = status(g, root)?.oid
         apply(g, root, .Switch, "main")?
         apply(g, root, .Pick, second)?
@@ -84,18 +63,19 @@ test "cherry-pick, revert, rename preview, unstage rename and binary patches" {
         assert std.sys.Fs.read_text(file)? == "one\n"
         assert inspect(g, root, status(g, root)?.oid, first)?.files.is_empty()
         let _ = execute(g, root, ["mv", "--", "old name.txt", "new name.txt"])?
-        let rename = status(g, root)?.changes[0].clone()
-        assert rename.source == "old name.txt" && rename.status == "R"
-        assert preview(g, root, rename)?.raw.contains("rename from")
-        index_action(g, root, .Unstage, rename)?
-        assert status(g, root)?.count(.Index) == 0
         std.sys.Fs.write(tmp.join("binary")?, [0, 1, 2, 3, 255])?
-        let patch = preview(g, root, Change { path: "binary", status: "?" })?
+        commit_all(g, root, "third")?
+        let d = inspect(g, root, status(g, root)?.oid)?
+        assert d.files.len() == 2 && d.files[0].path == "binary"
+        let rename = d.files[1]
+        assert rename.source == "old name.txt" && rename.path == "new name.txt" && rename.status == "R"
+        assert preview(g, root, rename, d.oid, d.base)?.raw.contains("rename from")
+        let patch = preview(g, root, d.files[0], d.oid, d.base)?
         assert patch.raw.contains("Binary files") && patch.added == 0
     }
 }
 
-test "a missing nested repository never falls back to staging in its parent" {
+test "a missing nested repository never falls back to its parent" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-parent")?
         defer tmp.close_quiet()
@@ -105,9 +85,10 @@ test "a missing nested repository never falls back to staging in its parent" {
         let child = tmp.join("folder")?
         std.sys.Fs.make_dir_all(child)?
         std.sys.write_text(std.path.join(child, "keep.txt"), "local changes")?
-        let stale = action(status(g, root)?, .StageAll)
+        let stale = action(status(g, root)?, .Create, "HEAD")
+        stale.value = "elsewhere"
         assert (try perform(g, child, stale)).is_err()
-        assert status(g, root)?.count(.Index) == 0
+        assert status(g, root)?.branch == "main"
         let bad = do_job(g, Job { kind: .Refresh, root: child.clone() })
         assert !bad.problem.is_empty() && bad.snapshot.is_none()
         let opened = do_job(g, Job { kind: .Open, root: child.clone() })

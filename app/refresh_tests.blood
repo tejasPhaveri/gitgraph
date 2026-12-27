@@ -10,7 +10,6 @@ test "a late periodic refresh cannot swallow a click or overwrite a new selectio
         let _ = execute(g, root, ["commit", "--allow-empty", "-m", "Root"])?
         let _ = execute(g, root, ["branch", "side"])?
         let s = boot(g, Launch { paths: [root.clone()] }, Session {})
-        s.projects[0].filter = "refs/heads/side"
         refresh(mut s, true)
         let .Some(j) = std.mem.replace(mut s.pending, .None) else { assert false; return }
         let answer = do_job(g, move j)
@@ -18,34 +17,44 @@ test "a late periodic refresh cannot swallow a click or overwrite a new selectio
         w.prefer(.Instant)
         present(mut w, s)
         let _ = execute(g, root, ["branch", "-d", "side"])?
-        std.sys.write_text(tmp.join("new.txt")?, "new\n")?
-        click(mut w, mut s, nav_bar().child("changes"))
-        assert s.busy() && !s.refreshing && s.projects[0].page == Page.Changes
+        click(mut w, mut s, rows(s).index(0))
+        assert s.busy() && !s.refreshing && s.pending.is_some()
         finish(mut s, move answer)
         assert s.busy() && s.pending.is_some()
         settle(g, mut s)
-        assert s.projects[0].filter.is_empty()
-        assert s.projects[0].repo.log.len() == 1 && s.projects[0].patch.added == 1
+        assert s.projects[0].detail.oid == s.projects[0].repo.oid
+        // The scope still names a branch that another client has deleted.
+        s.projects[0].scope.refs = ["refs/heads/side"]
+        refresh(mut s)
+        settle(g, mut s)
+        assert s.projects[0].scope.refs.is_empty() && s.projects[0].repo.log.len() == 1
     }
 }
 
-test "editing the next commit message while Git runs preserves that draft" {
+test "quick branch choices and typing during a command settle on the last request" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-draft")?
+        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-scope")?
         defer tmp.close_quiet()
         let g = git_host()
         let root = tmp.path()
         test_repo(g, root)?
-        std.sys.write_text(tmp.join("line.txt")?, "a line\n")?
-        apply(g, root, .StageAll)?
+        let _ = execute(g, root, ["commit", "--allow-empty", "-m", "Root"])?
+        let _ = execute(g, root, ["branch", "side"])?
+        let _ = execute(g, root, ["commit", "--allow-empty", "-m", "Later"])?
         let s = boot(g, Launch { paths: [root.clone()] }, Session {})
-        edit(mut s, .Summary, "First change")
-        edit(mut s, .Description, "Across two paragraphs")
-        run_now(mut s, .Commit)
-        edit(mut s, .Summary, "Next change")
+        tell(mut s, .ToggleRef("refs/heads/main"))
+        let .Some(first) = std.mem.replace(mut s.pending, .None) else { assert false; return }
+        let late = do_job(g, move first)
+        tell(mut s, .ToggleRef("refs/heads/side"))
+        tell(mut s, .ToggleRef("refs/heads/main"))
+        finish(mut s, move late)
         settle(g, mut s)
-        assert s.projects[0].summary == "Next change"
-        assert inspect(g, root, s.projects[0].repo.oid)?.body == "First change\n\nAcross two paragraphs"
+        assert s.projects[0].scope.refs == ["refs/heads/side"] && s.projects[0].repo.log.len() == 1
+        // Search waits for the running command, then starts by itself.
+        tell(mut s, .Refresh)
+        tell(mut s, .Input(.Search, "root"))
+        settle(g, mut s)
+        assert s.projects[0].found.len() == 1 && s.projects[0].found[0].subject == "Root"
     }
 }
 
@@ -59,15 +68,13 @@ test "confirming with a moved branch fails and rebase succeeds after review" {
         let _ = execute(g, root, ["commit", "--allow-empty", "-m", "Root"])?
         apply(g, root, .Create, "HEAD", "topic")?
         std.sys.write_text(tmp.join("topic")?, "topic\n")?
-        apply(g, root, .StageAll)?
-        apply(g, root, .Commit, "", "Add topic")?
+        commit_all(g, root, "Add topic")?
         let s = boot(g, Launch { paths: [root.clone()] }, Session {})
         open_action(mut s, .Rebase, "refs/heads/main")
         assert !s.draft.expected.is_empty()
         apply(g, root, .Switch, "main")?
         std.sys.write_text(tmp.join("readme")?, "main\n")?
-        apply(g, root, .StageAll)?
-        apply(g, root, .Commit, "", "Add readme")?
+        commit_all(g, root, "Add readme")?
         let parent = status(g, root)?.oid
         apply(g, root, .Switch, "topic")?
         assert (try perform(g, root, s.draft)).is_err()

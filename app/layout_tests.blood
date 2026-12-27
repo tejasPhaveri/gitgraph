@@ -33,37 +33,47 @@ test "core controls have usable layout at the minimum window size" {
     r.refs.push(Ref { name: name.clone(), full: "refs/heads/$name", oid: oid.clone(), kind: .Local })
     r.refs.push(Ref { name: "docs", full: "refs/heads/docs", oid: oid.clone(), kind: .Local })
     r.log.push(Commit { oid: oid.clone(), subject: name.clone(), labels: [0, 1], author: "Long author name", date: "2026-02-03" })
-    r.trees.push(Tree { path: path.clone(), branch: name.clone(), oid: oid.clone() })
-    r.trees.push(Tree { path: "$path-docs", branch: name.clone(), oid: oid.clone() })
+    r.refs.push(Ref { name: "origin/$name", full: "refs/remotes/origin/$name", oid: oid.clone(), kind: .Remote })
     let patch = parse_patch(r.changes[0], "diff --git a/a b/a\nindex 123..456 100644\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-old\n+new\n")
-    s.projects.push(Project { repo: r, loaded: true, patch })
+    let pulls: Vec<Pull> = [Pull { number: 12345, title: "Long", state: "OPEN", headRefName: name.clone() }]
+    s.projects.push(Project { repo: r, loaded: true, patch, pulls, authors: [Author { name: name.clone(), count: 12000 }] })
     s.projects.push(Project { repo: Snapshot { root: "/home/another-repo" } })
     s.projects.push(Project { repo: Snapshot { root: "/home/docs" } })
     present(mut w, s)
     audit_controls(w, "history")?
-    s.projects[0].detail = Detail { oid: oid.clone(), body: "Preview", date: "2026-02-03" }
+    let files: Vec<Change> = [Change { path: "$path/deeply/nested/${name}.txt", status: "A" }, Change { path: "z", source: name.clone(), status: "R" }]
+    s.projects[0].detail = Detail { oid: oid.clone(), body: "Preview", date: "2026-02-03", author: name.clone(),
+        author_email: "$name@example.invalid", committer: name.clone(), committer_email: "$name@example.invalid",
+        parents: [oid.clone(), oid.clone()], files }
     present(mut w, s)
-    audit_controls(w, "inspector")?
+    audit_controls(w, "details")?
     s.projects[0].finding = true
-    s.projects[0].filter = "refs/heads/$name"
+    s.projects[0].scope.refs = ["refs/heads/$name"]
     s.projects[0].compare = oid.clone()
     present(mut w, s)
     audit_controls(w, "search")?
-    s.projects[0].page = .Changes
-    present(mut w, s)
-    audit_controls(w, "changes")?
-    s.projects[0].page = .Worktrees
-    present(mut w, s)
-    audit_controls(w, "trees")?
+    s.projects[0].finding = false
     s.selected_oid = oid.clone()
-    s.selected_ref = 1
-    let panels = [Panel.Repository, .Tree, .Branch, .Branches, .TreeBranches, .Projects, .Commit, .Error, .Help]
+    s.spot = Spot { x: 900.0, y: 560.0, w: 200.0 }
+    let panels = [Panel.BranchMenu, .CommitMenu, .ColumnMenu, .Projects, .Settings, .Patch, .Error, .Help]
     for i in 0..panels.len() {
         s.panel = panels[i]
         present(mut w, s)
         audit_controls(w, "panel-$i")?
     }
-    open_action(mut s, .NewTree, "HEAD")
+    s.split_diff = true
+    s.panel = .Patch
     present(mut w, s)
-    audit_controls(w, "add")?
+    audit_controls(w, "split")?
+    s.spot.y = 104.0
+    for panel in [Panel.Branches, .Authors] {
+        s.panel = panel
+        present(mut w, s)
+        audit_controls(w, "dropdown")?
+    }
+    for verb in [Verb.OpenPull, .DeleteRemote, .Pull, .Push, .Reset] {
+        open_action(mut s, verb, "refs/remotes/origin/$name")
+        present(mut w, s)
+        audit_controls(w, verb.label())?
+    }
 }

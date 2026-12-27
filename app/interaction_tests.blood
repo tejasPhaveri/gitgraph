@@ -27,16 +27,30 @@ fn click(mut w: ui.Scene<Msg>, mut s: State, id: ui.Id) {
     present(mut w, s)
 }
 
+fn tell(mut s: State, move m: Msg) {
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, move m, mut cmds)
+}
+
+/// Run queued commands until none are left. One answer can call for another command.
 fn settle(g: Git, mut s: State) needs { std.sys.Fs, std.sys.Process } {
-    let pending = std.mem.replace(mut s.pending, .None)
-    let .Some(job) = move pending else { assert false; return }
-    finish(mut s, do_job(g, move job))
-    assert !s.busy() && s.panel != Panel.Error
+    assert s.pending.is_some()
+    for _ in 0..6 {
+        let pending = std.mem.replace(mut s.pending, .None)
+        let .Some(job) = move pending else { break }
+        finish(mut s, do_job(g, move job))
+    }
+    assert !s.busy() && s.pending.is_none() && s.panel != Panel.Error
 }
 
 fn nav_bar() -> ui.Id { ui.key("root").child("workspace").child("nav") }
-fn area() -> ui.Id { ui.key("root").child("workspace").child("body") }
+fn table() -> ui.Id { ui.key("root").child("workspace").child("history") }
 fn sheet() -> ui.Id { ui.key("root").child("modal").child("sheet") }
+fn menu() -> ui.Id { ui.key("root").child("popover").child("sheet") }
+fn graph(s: State) -> ui.Id {
+    table().child(s.projects[s.active].graph_key())
+}
+fn rows(s: State) -> ui.Id { graph(s).child("commit") }
 
 test "native pointer hits and modal shielding use the actual welcome and project controls" {
     let s = State {}
@@ -57,7 +71,7 @@ test "native pointer hits and modal shielding use the actual welcome and project
     assert s.picker
 }
 
-test "click status, stage, edit the summary, commit, inspect and compare with Git" {
+test "click a commit, read its details in place, open a file and create a branch" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-ui")?
         defer tmp.close_quiet()
@@ -65,52 +79,63 @@ test "click status, stage, edit the summary, commit, inspect and compare with Gi
         let g = git_host()
         test_repo(g, root)?
         std.sys.write_text(tmp.join("demo.txt")?, "sample\n")?
+        commit_all(g, root, "Older")?
+        std.sys.write_text(tmp.join("demo.txt")?, "edited\n")?
+        commit_all(g, root, "Newer")?
         let s = State {}
         open_project(mut s, root)
         settle(g, mut s)
         let w = ui.Scene.open<Msg>(4096, 1150.0, 700.0)
         w.prefer(.Instant)
         present(mut w, s)
-        let nav = nav_bar()
-        click(mut w, mut s, nav.child("changes"))
+        let below = w.rect_of(rows(s).index(1)) ?? ui.Rect.zero()
+        click(mut w, mut s, rows(s).index(0))
         settle(g, mut s)
         present(mut w, s)
-        assert s.projects[0].page == Page.Changes && s.projects[0].patch.added == 1
-        let changes = area().child("main").child("changes")
-        click(mut w, mut s, changes.child("patch").child("file").child("action"))
-        settle(g, mut s)
-        present(mut w, s)
-        assert status(g, root)?.count(.Index) == 1 && s.projects[0].patch.file.side == Side.Index
-        let box = changes.child("files").child("commit-$root")
-        assert w.rect_of(box.child("description")).is_none()
-        click(mut w, mut s, box.child("summary"))
-        send_input(mut w, mut s, .Commit { text: "Test a real commit" })
-        present(mut w, s)
-        assert s.projects[0].summary == "Test a real commit"
-        assert w.rect_of(box.child("description")).is_some()
-        click(mut w, mut s, box.child("commit"))
-        settle(g, mut s)
-        present(mut w, s)
-        assert s.projects[0].summary.is_empty() && status(g, root)?.changes.is_empty()
-        assert execute(g, root, ["log", "-1", "--format=%s"])?.trim() == "Test a real commit"
-        click(mut w, mut s, nav.child("history"))
-        let panel = area().child("main").child("history")
-        let list = panel.child("split").child("commits").child("graph-$root--")
-        click(mut w, mut s, list.child("commit").index(0))
-        settle(g, mut s)
-        present(mut w, s)
-        assert s.projects[0].detail.files.len() == 1
-        let info = panel.child("split").child("info")
+        let info = graph(s).child("details")
+        let box = w.rect_of(info) ?? ui.Rect.zero()
+        let moved = w.rect_of(rows(s).index(1)) ?? ui.Rect.zero()
+        assert box.y == below.y && moved.y == below.y + DETAILS + 1.0
         let oid = s.projects[0].detail.oid.clone()
-        click(mut w, mut s, info.child("details-$oid").child("files").index(0))
+        click(mut w, mut s, info.child("files").child("files-$oid").index(0))
         settle(g, mut s)
-        assert s.panel == Panel.Patch && s.projects[0].patch.file.path == "demo.txt"
+        assert s.panel == Panel.Patch && s.projects[0].patch.file.path == "demo.txt" && !s.split_diff
         present(mut w, s)
-        click(mut w, mut s, sheet().child("header").child("close"))
-        click(mut w, mut s, nav.child("tools").child("new"))
+        let layout = sheet().child("patch").child("file").child("layout")
+        click(mut w, mut s, layout.child("Side by side"))
+        assert s.split_diff && s.persist && s.panel == Panel.Patch
+        assert s.session().split_diff
+        click(mut w, mut s, layout.child("Unified"))
+        assert !s.split_diff
+        let file = sheet().child("patch").child("file")
+        click(mut w, mut s, file.child("wrap"))
+        click(mut w, mut s, file.child("collapse"))
+        assert s.session().no_wrap && s.session().whole_files
+        click(mut w, mut s, file.child("wrap"))
+        click(mut w, mut s, file.child("collapse"))
+        assert !s.session().no_wrap && !s.session().whole_files
+        // An arrow opens twenty lines next to the change. The bar opens the rest.
+        s.projects[0].patch = sample(100, 50)
+        present(mut w, s)
+        let bar = sheet().child("patch").child("diff-a.txt-false-0").index(0)
+        click(mut w, mut s, bar.child("up"))
+        assert s.projects[0].opened == [Opening { at: 0, bottom: 20 }]
+        present(mut w, s)
+        click(mut w, mut s, bar.child("count"))
+        assert diff_rows(s.projects[0].patch.lines, DiffLook {}, s.projects[0].opened)[0].hidden == 0
+        click(mut w, mut s, sheet().child("patch").child("file").child("close"))
+        // The parent link opens the older commit, and a second click on it closes the details.
+        click(mut w, mut s, info.child("facts").child("facts-$oid").child("parents").child("parent-0"))
+        settle(g, mut s)
+        present(mut w, s)
+        assert s.projects[0].detail.body == "Older"
+        click(mut w, mut s, rows(s).index(1))
+        assert s.projects[0].detail.oid.is_empty()
+        click(mut w, mut s, nav_bar().child("tools").child("new"))
         assert s.panel == Panel.Form
-        click(mut w, mut s, nav.child("trees"))
-        assert s.panel == Panel.Form && s.projects[0].page == Page.History && !s.busy()
+        // The dialog shields the toolbar behind it.
+        click(mut w, mut s, nav_bar().child("tools").child("refresh"))
+        assert s.panel == Panel.Form && !s.busy()
         click(mut w, mut s, sheet().child("form").child("name").child("input"))
         send_input(mut w, mut s, .Commit { text: "feature/detail" })
         present(mut w, s)
@@ -120,7 +145,7 @@ test "click status, stage, edit the summary, commit, inspect and compare with Gi
     }
 }
 
-test "project tabs keep independent drafts, switch by shortcut, persist and reopen" {
+test "project tabs keep independent searches, switch by shortcut, persist and reopen" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-tabs")?
         defer tmp.close_quiet()
@@ -136,21 +161,23 @@ test "project tabs keep independent drafts, switch by shortcut, persist and reop
         assert s.active == 1 && s.projects.len() == 2
         let w = ui.Scene.open<Msg>(4096, 940.0, 590.0)
         w.prefer(.Instant)
-        s.projects[1].summary = "Only here"
+        s.projects[1].finding = true
+        s.projects[1].search = "Only here"
+        s.projects[1].found_for = "Only here"
         present(mut w, s)
         let tabs = ui.key("root").child("workspace").child("tabs")
         click(mut w, mut s, tabs.index(0).child("select"))
         settle(g, mut s)
-        assert s.active == 0 && s.projects[0].summary.is_empty()
+        assert s.active == 0 && s.projects[0].search.is_empty()
         present(mut w, s)
         send_input(mut w, mut s, .Key { key: .Char { ch: ']' }, mods: .{ cmd: true, shift: true } })
         settle(g, mut s)
-        assert s.active == 1 && s.projects[1].summary == "Only here"
+        assert s.active == 1 && s.projects[1].search == "Only here"
         save_session(file, s.session())?
         let other = boot(g, Launch {}, load_session(file))
         settle(g, mut other)
         assert other.active == 1 && other.projects[1].repo.root == two
-        assert other.projects[1].summary.is_empty()
+        assert other.projects[1].search.is_empty()
         assert !std.sys.Fs.read_text(file)?.contains("Only here")
         present(mut w, s)
         let hover = w.rect_of(tabs.index(0).child("select")) ?? ui.Rect.zero()

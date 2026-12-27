@@ -1,0 +1,285 @@
+namespace dal_gitgraph
+
+/// Menlo on a Mac, registered when the window opens. Elsewhere the system's own.
+const CODE_FACE: u8 = 16u8
+const CODE_LINE: f32 = 18.0
+/// Rows build until about this many shapes are on a page.
+const PAGE_WEIGHT: u64 = 3000
+const REVEAL: u64 = 20
+
+@derive(Copy)
+struct DiffLook { split: bool = false, wrap: bool = true, whole: bool = false, width: f32 = 0.0 }
+
+fn code_font(size: f32 = 13.0) -> ui.Font {
+    let font = ui.Font.sized(size, if std.os.target() is .MacOs { CODE_FACE } else { ui.FACE_MONO })
+    font.line_height = CODE_LINE
+    font.trim_line_height = false
+    font
+}
+
+priv fn code_style(mut v: ui.View<Msg>, rgb: u32) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(color(rgb)), font: code_font() })
+}
+
+/// A rewritten line is tinted and its changed characters stand out. A line with no
+/// counterpart is new or gone as a whole.
+priv fn line_bg(line: Line) -> u32 {
+    match line.kind {
+        .Add => if line.pair.is_some() { 0x1b3a2b } else { 0x215c40 }
+        .Remove => if line.pair.is_some() { 0x43222a } else { 0x6e2b36 }
+        _ => BG
+    }
+}
+
+priv fn mark_bg(kind: LineKind) -> u32 { if kind == LineKind.Add { 0x2a7a54 } else { 0x92384a } }
+
+/// Columns a character takes. East Asian characters and emoji take two.
+priv fn columns_of(n: u32) -> u64 {
+    if (n >= 0x300 && n <= 0x36f) || n == 0x200d || (n >= 0xfe00 && n <= 0xfe0f) { 0 }
+    else if (n >= 0x1100 && n <= 0x115f) || (n >= 0x2e80 && n <= 0xd7a3) || (n >= 0xf900 && n <= 0xfaff)
+        || (n >= 0xff00 && n <= 0xff60) || n >= 0x1f000 { 2 }
+    else { 1 }
+}
+
+/// The character at `i`, and how many bytes it takes.
+priv fn character(text: str, i: u64) -> (u32, u64) {
+    let b = text.byte(i).to_u32()
+    let size: u64 = if b < 0x80 { 1 } else if b < 0xe0 { 2 } else if b < 0xf0 { 3 } else { 4 }
+    if size == 1 || i + size > text.len() { return (b, 1) }
+    let n = if size == 2 { b & 0x1f } else if size == 3 { b & 0x0f } else { b & 0x07 }
+    for k in 1..size { n = (n << 6) | (text.byte(i + k).to_u32() & 0x3f) }
+    (n, size)
+}
+
+struct Folded { rows: Vec<Span>, indent: u64 = 0 }
+
+/// Break a line where an editor would: after a space, a slash or a comma. Later rows
+/// keep the line's own indent.
+fn fold(text: str, columns: u64, wrap: bool) -> Folded {
+    let limit = std.num.max(columns, 8u64)
+    let indent: u64 = 0
+    while indent < text.len() && text.byte(indent) == 32 { indent += 1 }
+    let out = Folded { rows: [], indent: if wrap { std.num.min(indent, limit / 2) } else { 0u64 } }
+    let from: u64 = 0
+    let used: u64 = 0
+    let stop: u64 = 0
+    let after_stop: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let (c, size) = character(text, i)
+        let wide = columns_of(c)
+        let room = if out.rows.is_empty() { limit } else { limit - out.indent }
+        if wide > 0 && used + wide > room && !(wrap && c == 32) {
+            if !wrap { break }
+            let cut = if stop > from { stop } else { i }
+            out.rows.push(Span { from, to: cut })
+            used = if stop > from { used - after_stop } else { 0u64 }
+            from = cut
+        }
+        used += wide
+        i += size
+        if c == 32 || c == 47 || c == 44 || c == 59 {
+            // Leading spaces are the indent, not a place to break.
+            if i > indent { stop = i; after_stop = used }
+        }
+    }
+    out.rows.push(Span { from, to: i })
+    out
+}
+
+/// Draw the text of one line. Each row is a run of pieces, which a fixed-width font keeps
+/// in their columns.
+priv fn code(mut v: ui.View<Msg>, line: Line, folded: Folded, syntax: Syntax) {
+    let inks = line_inks(line.text, syntax)
+    let ink = if line.kind == LineKind.Info { MUTED } else { TEXT }
+    let hang = " ".repeat(folded.indent)
+    let last = folded.rows[folded.rows.len() - 1].to
+    let cut = if last < line.text.len() { "…" } else { "" }
+    v.col("code", ui.Box { w: .Fill }) { mut v =>
+        for k in 0..folded.rows.len() {
+            let r = folded.rows[k]
+            v.row_ix(k, ui.Box { h: .Fixed(CODE_LINE) }) { mut v =>
+                if k > 0 && !hang.is_empty() { v.text("hang", hang, code_style(mut v, ink)) }
+                let at = r.from
+                while at < r.to {
+                    let end = r.to
+                    let rgb = ink
+                    let marked = false
+                    for m in line.marks {
+                        if at >= m.from && at < m.to { marked = true; end = std.num.min(end, m.to) }
+                        else if m.from > at { end = std.num.min(end, m.from) }
+                    }
+                    for c in inks {
+                        if at >= c.from && at < c.to { rgb = c.rgb; end = std.num.min(end, c.to) }
+                        else if c.from > at { end = std.num.min(end, c.from) }
+                    }
+                    if marked {
+                        v.row("m$at", ui.Box { w: .Hug, h: .Fill, style: surface(mut v, mark_bg(line.kind)) }) { mut v =>
+                            v.text("text", line.text[at..end], code_style(mut v, rgb))
+                        }
+                    } else { v.text("p$at", line.text[at..end], code_style(mut v, rgb)) }
+                    at = end
+                }
+                if !cut.is_empty() { v.text("cut", cut, code_style(mut v, MUTED)) }
+            }
+        }
+    }
+}
+
+priv fn number(mut v: ui.View<Msg>, key: str, n: u64, width: f32, bright: bool) {
+    if n == 0 { v.spacer(key, .Fixed(width), .Fixed(1.0)); return }
+    let st = v.style(ui.Style { color: .Some(color(if bright { TEXT } else { MUTED })), font: code_font(12.0), text_align: .Some(.Right) })
+    v.text_box(key, "$n", .Fixed(width), .Hug, st)
+}
+
+/// The + or − repeats on every row of a wrapped line.
+priv fn sign(mut v: ui.View<Msg>, kind: LineKind, rows: u64) {
+    let mark = match kind { .Add => "+", .Remove => "−", _ => "" }
+    if mark.is_empty() { v.spacer("sign", .Fixed(20.0), .Fixed(1.0)); return }
+    let st = v.style(ui.Style { color: .Some(color(if kind == LineKind.Add { 0x8fdcb0 } else { 0xf2a3ad })), font: code_font(), text_align: .Some(.Center) })
+    v.col("sign", ui.Box { w: .Fixed(20.0) }) { mut v =>
+        for k in 0..rows {
+            v.row_ix(k, ui.Box { h: .Fixed(CODE_LINE) }) { mut v => v.text_box("mark", mark, .Fill, .Hug, st) }
+        }
+    }
+}
+
+priv fn hidden_bar(p: Project, row: Row, index: u64, prose: bool, mut v: ui.View<Msg>) {
+    let from = row.left ?? 0
+    let lines = p.patch.lines
+    // Git left these out of a very long file, so there is nothing to open.
+    let closed = lines[from].kind == LineKind.Header
+    let end = from + row.hidden
+    let section = if closed { lines[from].text.clone() } else { section_before(lines, end, prose) }
+    let st = v.style(ui.Style { bg: .Some(color(0x2a2a2a)), hover_bg: .Some(color(if closed { 0x2a2a2a } else { 0x353535 })) })
+    v.row_ix(index, ui.Box { h: .Fixed(28.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 0.0), style: st }) { mut v =>
+        if !closed { v.on_click(.Reveal(Opening { at: row.at, top: row.hidden })) }
+        if !closed { icon(mut v, "unfold", "chevron.up.chevron.down", "↕", SOFT, 14.0, 10.5) }
+        label(mut v, "count", if row.hidden == 1 { "1 hidden line" } else { "${row.hidden} hidden lines" }, SOFT, 12.5)
+        if !closed && row.hidden > REVEAL {
+            if from > 0 { glyph_button(mut v, "down", "chevron.down", "⌄", .Reveal(Opening { at: row.at, top: REVEAL }), SOFT, 22.0) }
+            if end < lines.len() { glyph_button(mut v, "up", "chevron.up", "⌃", .Reveal(Opening { at: row.at, bottom: REVEAL }), SOFT, 22.0) }
+        }
+        v.space()
+        bounded(mut v, "section", section, 420.0, MUTED, 12.5)
+    }
+}
+
+@derive(Copy)
+struct Sheet { look: DiffLook, numbers: f32, columns: u64, syntax: Syntax }
+
+priv fn half(key: str, lines: Vec<Line>, at: Option<u64>, right: bool, rows: u64, folded: Folded, s: Sheet, mut v: ui.View<Msg>) {
+    let bg = if at is .Some(i) { line_bg(lines[i]) } else { 0x141414 }
+    v.row(key, ui.Box { w: if right { .Fill } else { .Fixed(std.f32.floor((s.look.width - 1.0) * 0.5)) }, h: .Fill, style: surface(mut v, bg) }) { mut v =>
+        if at is .Some(i) {
+            let line = lines[i]
+            number(mut v, "number", if right { line.new } else { line.old }, s.numbers, line.kind != LineKind.Same)
+            sign(mut v, line.kind, rows)
+            code(mut v, line, folded, s.syntax)
+        }
+    }
+}
+
+priv fn draw_row(p: Project, row: Row, index: u64, s: Sheet, mut v: ui.View<Msg>) {
+    let lines = p.patch.lines
+    if row.hidden > 0 { hidden_bar(p, row, index, s.syntax == Syntax.Prose, mut v); return }
+    let blank = Folded { rows: [Span { from: 0, to: 0 }] }
+    let first = row.left ?? row.right ?? 0
+    if !s.look.split || lines[first].kind == LineKind.Info {
+        let line = lines[first]
+        let folded = fold(line.text, s.columns, s.look.wrap)
+        let rows = folded.rows.len()
+        v.row_ix(index, ui.Box { h: .Fixed(rows.to_f32() * CODE_LINE), style: surface(mut v, line_bg(line)) }) { mut v =>
+            number(mut v, "old", line.old, s.numbers, line.kind != LineKind.Same)
+            number(mut v, "new", line.new, s.numbers, line.kind != LineKind.Same)
+            sign(mut v, line.kind, rows)
+            code(mut v, line, folded, s.syntax)
+        }
+        return
+    }
+    let left = if row.left is .Some(i) { fold(lines[i].text, s.columns, s.look.wrap) } else { blank.clone() }
+    let right = if row.right is .Some(i) { fold(lines[i].text, s.columns, s.look.wrap) } else { blank.clone() }
+    let height = std.num.max(left.rows.len(), right.rows.len()).to_f32() * CODE_LINE
+    v.row_ix(index, ui.Box { h: .Fixed(height) }) { mut v =>
+        half("left", lines, row.left, false, left.rows.len(), left, s, mut v)
+        vline(mut v, "middle")
+        half("right", lines, row.right, true, right.rows.len(), right, s, mut v)
+    }
+}
+
+/// Where each page begins. Long, much-changed lines fill one sooner than short plain ones.
+fn page_starts(lines: Vec<Line>, rows: Vec<Row>) -> Vec<u64> {
+    let starts: Vec<u64> = [0]
+    let weight: u64 = 0
+    for i in 0..rows.len() {
+        let cost: u64 = 2
+        for at in [rows[i].left, rows[i].right] {
+            if at is .Some(k) { cost += 5 + lines[k].text.len() / 40 + lines[k].marks.len() * 2 }
+        }
+        if weight + cost > PAGE_WEIGHT && weight > 0 { starts.push(i); weight = 0 }
+        weight += cost
+    }
+    starts
+}
+
+/// Two joined buttons. The chosen one is filled.
+priv fn view_switch(split: bool, mut v: ui.View<Msg>) {
+    let frame = v.style(ui.Style { radius: 4.0, border_w: 1.0, border: .Some(color(OUTLINE)), clip_children: true })
+    v.row("layout", ui.Box { w: .Hug, h: .Fixed(26.0), style: frame }) { mut v =>
+        for on in [false, true] {
+            let chosen = on == split
+            let title = if on { "Side by side" } else { "Unified" }
+            v.row(title, ui.Box { w: .Hug, h: .Fill, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: hot(mut v, chosen, 0.0) }) { mut v =>
+                v.on_click(.SplitDiff(on))
+                label(mut v, "title", title, if chosen { TEXT } else { MUTED }, 12.5)
+            }
+        }
+    }
+}
+
+fn diff_view(p: Project, look: DiffLook, mut v: ui.View<Msg>) {
+    let patch = p.patch
+    let f = patch.file
+    let width = look.width
+    v.col("patch", ui.Box { h: .Fill }) { mut v =>
+        v.row("file", ui.Box { h: .Fixed(44.0), gap: 9.0, align: .Center, pad: ui.Insets { left: 16.0, right: 10.0 } }) { mut v =>
+            let path = if f.source.is_empty() { f.path.clone() } else { "${f.source} → ${f.path}" }
+            bounded(mut v, "path", path, width - 470.0, TEXT, 14.0, ui.FACE_SEMIBOLD)
+            if patch.added > 0 { mono(mut v, "adds", "+${patch.added}", GREEN, 12.0) }
+            if patch.removed > 0 { mono(mut v, "dels", "−${patch.removed}", RED, 12.0) }
+            v.space()
+            view_switch(look.split, mut v)
+            glyph_button(mut v, "collapse", "rectangle.compress.vertical", "≡", .WholeFiles, if look.whole { SOFT } else { ACCENT }, 26.0)
+            glyph_button(mut v, "wrap", "return", "↲", .Wrap, if look.wrap { ACCENT } else { SOFT }, 26.0)
+            glyph_button(mut v, "copy", "doc.on.doc", "⧉", .CopyPatch, SOFT, 26.0)
+            glyph_button(mut v, "close", "xmark", "×", .Escape, SOFT, 26.0)
+        }
+        hline(mut v, "patch-rule")
+        let rows = diff_rows(patch.lines, look, p.opened)
+        let starts = page_starts(patch.lines, rows)
+        let page = std.num.min(p.diff_page, starts.len() - 1)
+        let end = if page + 1 < starts.len() { starts[page + 1] } else { rows.len() }
+        let high: u64 = 0
+        for line in patch.lines { high = std.num.max(high, std.num.max(line.old, line.new)) }
+        let numbers = std.num.max("$high".len(), 3u64).to_f32() * 7.3 + 12.0
+        let glyph = v.measure_text("0000000000", code_font()) * 0.1
+        let room = if look.split { std.f32.floor((width - 1.0) * 0.5) - numbers } else { width - numbers * 2.0 }
+        let sheet = Sheet { look, numbers, columns: std.num.max(8.0, (room - 34.0) / std.num.max(glyph, 1.0)).to_u64(), syntax: syntax_of(f.path) }
+        let ground = surface(mut v, BG)
+        v.scroll("diff-${f.path}-${look.split}-$page", ui.Box { h: .Fill, style: ground }) { mut v =>
+            if rows.is_empty() { nothing(mut v, "No text changes to preview.") }
+            for i in starts[page]..end { draw_row(p, rows[i], i, sheet, mut v) }
+            if page + 1 == starts.len() && patch.limited { nothing(mut v, "Preview limited to 12,000 lines") }
+        }
+        if starts.len() > 1 {
+            hline(mut v, "page-rule")
+            v.row("pages", ui.Box { pad: ui.Insets.xy(12.0, 0.0), h: .Fixed(40.0), align: .Center, gap: 8.0 }) { mut v =>
+                button(mut v, "back", "Previous", .PageDiff(false), if page == 0 { .Dim } else { .Quiet }, "chevron.left", 26.0)
+                v.space()
+                label(mut v, "range", "Page ${page + 1} of ${starts.len()}", MUTED, 12.5)
+                v.space()
+                button(mut v, "more", "Next", .PageDiff(true), if page + 1 == starts.len() { .Dim } else { .Quiet }, "chevron.right", 26.0)
+            }
+        }
+    }
+}

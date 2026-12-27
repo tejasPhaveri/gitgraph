@@ -1,0 +1,128 @@
+namespace dal_gitgraph
+
+// Field names follow the JSON that the GitHub CLI prints.
+@derive(std.Json, Eq)
+struct Pull {
+    number: u64 = 0
+    title: str = ""
+    state: str = ""
+    isDraft: bool = false
+    isCrossRepository: bool = false
+    headRefName: str = ""
+    baseRefName: str = ""
+    url: str = ""
+}
+
+fn Pull.is_open(p: Pull) -> bool { p.state == "OPEN" }
+
+fn Pull.status(p: Pull) -> str {
+    match p.state {
+        "OPEN" => if p.isDraft { "Draft" } else { "Open" }
+        "MERGED" => "Merged"
+        _ => "Closed"
+    }
+}
+
+fn Pull.ink(p: Pull) -> u32 {
+    match p.status() { "Open" => 0x3fb950, "Draft" => 0x9198a1, "Merged" => 0xa371f7, _ => 0xf85149 }
+}
+
+/// An open pull request speaks for its branch before any finished one. Otherwise
+/// the newest counts. A fork's branch only shares its name with one here.
+fn pull_for(pulls: Vec<Pull>, branch: str) -> Option<Pull> {
+    let best: Option<Pull> = .None
+    for p in pulls {
+        if p.headRefName != branch || p.isCrossRepository { continue }
+        let better = if best is .Some(b) {
+            if p.is_open() == b.is_open() { p.number > b.number } else { p.is_open() }
+        } else { true }
+        if better { best = .Some(p.clone()) }
+    }
+    best
+}
+
+/// `host/owner/name` for a remote's URL, or nothing for a local path.
+fn hosted_repo(url: str) -> str {
+    let text = url.trim()
+    let rest = ""
+    if (try text.split_once("://")) is .Ok(pair) {
+        if pair.before == "file" { return "" }
+        rest = pair.after.clone()
+    } else if (try text.split_once(":")) is .Ok(pair) {
+        if pair.before.contains("/") || pair.before.len() < 2 { return "" }
+        rest = "${pair.before}/${pair.after}"
+    } else { return "" }
+    let parts = rest.split("/")
+    if parts.len() != 3 { return "" }
+    let host = parts[0].clone()
+    if (try host.split_once("@")) is .Ok(pair) { host = pair.after.clone() }
+    if (try host.split_once(":")) is .Ok(pair) { host = pair.before.clone() }
+    let name = parts[2].strip_suffix(".git") ?? parts[2].clone()
+    if host.is_empty() || parts[1].is_empty() || name.is_empty() { return "" }
+    "$host/${parts[1]}/$name"
+}
+
+fn main_remote(remotes: Vec<str>) -> str {
+    if remotes.contains("origin") { "origin" } else { remotes.get_cloned(0) ?? "" }
+}
+
+/// An app opened from Finder has a bare PATH, so look where the CLI is usually installed.
+fn gh_program() -> str needs { std.sys.Fs } {
+    for path in ["/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"] {
+        if std.sys.Fs.exists(path) ?? false { return path.clone() }
+    }
+    "gh"
+}
+
+fn github(g: Git, args: Vec<str>, budget: u64 = 30) -> str needs { std.sys.Process, std.sys.Fs } fails { Problem } {
+    let cmd = std.sys.command(gh_program())
+    let env = g.env.clone()
+    env.push("GH_PROMPT_DISABLED=1")
+    env.push("NO_COLOR=1")
+    cmd.env = .Some(move env)
+    cmd.timeout_ns = budget * 1000000000
+    cmd.args = args.clone()
+    let out = std.sys.run_bytes(cmd, 16777216) catch {
+        std.sys.IoError { .. } => fail Problem { message: "Install the GitHub CLI (gh) and sign in with “gh auth login” to use pull requests." }
+    }
+    let ok = match out.status { .Code { code } => code == 0, _ => false }
+    if !ok || out.timed_out || out.truncated {
+        let message = std.text.from_utf8_lossy(out.stderr).trim()
+        fail Problem { message: if message.is_empty() { "GitHub did not respond." } else { clipped(message, 1600) } }
+    }
+    std.text.from_utf8_lossy(out.stdout)
+}
+
+fn remote_repo(g: Git, root: str) -> str needs { std.sys.Process } fails { Problem } {
+    let names: Vec<str> = []
+    for name in execute(g, root, ["remote"])?.lines() { if !name.is_empty() { names.push(name.clone()) } }
+    if names.is_empty() { return "" }
+    hosted_repo(execute(g, root, ["remote", "get-url", main_remote(names)])?)
+}
+
+fn read_pulls(g: Git, root: str) -> Vec<Pull> needs { std.sys.Process, std.sys.Fs } fails { Problem } {
+    let repo = remote_repo(g, root)?
+    if repo.is_empty() { return [] }
+    let raw = github(g, ["pr", "list", "--repo", repo, "--state", "all", "--limit", "1000",
+        "--json", "number,title,state,isDraft,isCrossRepository,headRefName,baseRefName,url"])?
+    std.json.decode<Vec<Pull>>(raw) catch { _ => fail Problem { message: "GitHub returned an unreadable list of pull requests." } }
+}
+
+/// `target` is the destination branch, `value` the title. Publish an unpushed branch
+/// first so that GitHub can see it. Returns the new pull request's address.
+fn create_pull(g: Git, root: str, a: Action) -> str needs { std.sys.Process, std.sys.Fs } fails { Problem } {
+    let title = a.value.trim()
+    let base = a.target.trim()
+    if title.is_empty() { fail Problem { message: "Enter a title for the pull request." } }
+    ref_check(g, root, base, false)?
+    ref_check(g, root, a.head, false)?
+    if base == a.head { fail Problem { message: "Choose a destination other than ${a.head}." } }
+    let repo = remote_repo(g, root)?
+    if repo.is_empty() { fail Problem { message: "This repository has no GitHub remote." } }
+    if !a.publish.is_empty() {
+        let _ = execute(g, root, ["push", "--set-upstream", "--", a.remote.clone(),
+            "refs/heads/${a.publish}:refs/heads/${a.head}"], .Display, 120)?
+    }
+    github(g, ["pr", "create", "--repo", repo, "--head", a.head.clone(), "--base", base, "--title", title,
+        "--body", a.body.trim()], 60)?.trim()
+}

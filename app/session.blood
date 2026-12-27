@@ -5,6 +5,11 @@ struct Session {
     projects: Vec<str> = []
     selected: u64 = 0
     recents: Vec<str> = []
+    layout: Layout = Layout {}
+    split_diff: bool = false
+    no_wrap: bool = false
+    whole_files: bool = false
+    destinations: Vec<Destination> = []
 }
 
 fn settings_base() -> str needs { std.sys.Env } {

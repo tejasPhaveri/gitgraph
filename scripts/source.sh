@@ -7,7 +7,7 @@ mkdir -p dist .build
 stage=$(mktemp -d "$root/.build/source.XXXXXXXX")
 src="$stage/DAL-gitgraph"
 mkdir -p "$src/app/native" "$src/assets/Blood" "$src/scripts" "$src/docs"
-cp -p .gitignore .dockerignore README.md Makefile "$src/"
+cp -p .gitattributes .gitignore .dockerignore README.md Makefile "$src/"
 cp -p app/*.blood app/package.lock app/.gitattributes app/.gitignore app/AGENTS.md "$src/app/"
 cp -p app/native/*.[cm] "$src/app/native/"
 cp -p scripts/blood scripts/*.sh scripts/ubuntu.Dockerfile scripts/*.swift scripts/*.ps1 scripts/*.iss "$src/scripts/"

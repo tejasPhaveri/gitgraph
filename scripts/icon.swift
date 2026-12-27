@@ -22,47 +22,52 @@ func render(_ size: Int, _ scale: Int) {
     ctx.saveGState()
     ctx.setShadow(offset: CGSize(width: 0, height: -14), blur: 27, color: color(0x030709, 0.34))
     ctx.addPath(base)
-    ctx.setFillColor(color(0x191f28))
+    ctx.setFillColor(color(0x1a1a1a))
     ctx.fillPath()
     ctx.restoreGState()
+    ctx.saveGState()
     ctx.addPath(base)
     ctx.clip()
-    let fade = CGGradient(colorsSpace: space, colors: [color(0x364654), color(0x19212c), color(0x141720)] as CFArray,
-                          locations: [0, 0.56, 1])!
-    ctx.drawLinearGradient(fade, start: CGPoint(x: 186, y: 925), end: CGPoint(x: 748, y: 120), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
-    ctx.addPath(base)
-    ctx.setStrokeColor(color(0xb2d6eb, 0.21))
-    ctx.setLineWidth(9)
-    ctx.strokePath()
-    let mint = color(0x78ebc7)
-    let lilac = color(0xbca3ff)
-    let dark = color(0x18232c)
-    ctx.setLineCap(.round)
-    let weight: CGFloat = px < 48 ? 83 : 70
-    func node(_ x: CGFloat, _ y: CGFloat, _ fill: CGColor) {
-        let radius: CGFloat = px < 48 ? 105 : 96
-        ctx.setFillColor(fill)
-        ctx.fillEllipse(in: CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2))
-        ctx.setFillColor(dark)
-        ctx.fillEllipse(in: CGRect(x: x - 43, y: y - 43, width: 86, height: 86))
+    // The mark is drawn on a 128-unit square with y running down, as in style.blood.
+    ctx.translateBy(x: 100, y: 924)
+    ctx.scaleBy(x: 824.0 / 128, y: -824.0 / 128)
+    // The Dock draws the tile about 41 pixels wide on a standard display. There, lines three
+    // pixels wide and dots nine wide, centred on whole pixels, keep hard edges. So smaller
+    // images snap to that grid. Larger ones keep the mark's exact shape.
+    let snap = px <= 256
+    let pixel: CGFloat = 128 / 41
+    let weight = snap ? 3 * pixel : 8.5
+    let radius = snap ? 4.5 * pixel : 11
+    let left = snap ? 8.5 * pixel : 28, right = snap ? 32.5 * pixel : 100
+    let top = snap ? 6.5 * pixel : 18, low = snap ? 35.5 * pixel : 110, across = snap ? 27.5 * pixel : 87.5
+    func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
+    func line(_ ink: Int, _ from: CGPoint, _ to: CGPoint) {
+        ctx.setStrokeColor(color(ink))
+        ctx.move(to: from)
+        ctx.addLine(to: to)
+        ctx.strokePath()
     }
-    ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 0, height: -11), blur: 12, color: color(0x020509, 0.45))
-    ctx.beginTransparencyLayer(auxiliaryInfo: nil)
     ctx.setLineWidth(weight)
-    ctx.setStrokeColor(lilac)
-    ctx.move(to: CGPoint(x: 344, y: 304))
-    ctx.addCurve(to: CGPoint(x: 680, y: 720), control1: CGPoint(x: 344, y: 574), control2: CGPoint(x: 680, y: 440))
+    line(0x808080, at(left, -4), at(left, 64))
+    line(0x0085d9, at(left, 64), at(left, 132))
+    line(0xd9008f, at(64, top), at(64, 132))
+    line(0x00d90a, at(right, low), at(right, 132))
+    ctx.move(to: at(left, 64))
+    ctx.addCurve(to: at(left + 22, across), control1: at(left, 80), control2: at(left + 8, across))
+    ctx.addLine(to: at(right - 22, across))
+    ctx.addCurve(to: at(right, low), control1: at(right - (snap ? 5 : 8), across), control2: at(right, snap ? 92 : 96))
     ctx.strokePath()
-    ctx.setStrokeColor(mint)
-    ctx.move(to: CGPoint(x: 344, y: 304))
-    ctx.addLine(to: CGPoint(x: 344, y: 720))
-    ctx.strokePath()
-    node(344, 304, mint)
-    node(344, 720, mint)
-    node(680, 720, lilac)
-    ctx.endTransparencyLayer()
+    for (x, y, ink) in [(left, 64, 0x0085d9), (64, top, 0xd9008f), (right, low, 0x00d90a)] as [(CGFloat, CGFloat, Int)] {
+        for (r, fill) in [(radius + (snap ? 0 : 1.4), 0x1a1a1a), (radius, ink)] {
+            ctx.setFillColor(color(fill))
+            ctx.fillEllipse(in: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r))
+        }
+    }
     ctx.restoreGState()
+    ctx.addPath(base)
+    ctx.setStrokeColor(color(0xffffff, 0.12))
+    ctx.setLineWidth(6)
+    ctx.strokePath()
     let out = CGImageDestinationCreateWithURL(target as CFURL, UTType.png.identifier as CFString, 1, nil)!
     CGImageDestinationAddImage(out, ctx.makeImage()!, nil)
     precondition(CGImageDestinationFinalize(out))

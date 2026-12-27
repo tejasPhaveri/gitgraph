@@ -6,10 +6,9 @@ fn keys(s: State, mut v: ui.View<Msg>) {
     if s.panel != Panel.None {
         if s.panel == Panel.Form {
             v.key(.Enter, cmd, .Submit)
-            if is_branch_input(s.draft.verb) || s.draft.verb == Verb.Tag || s.draft.verb == Verb.Stash {
-                v.key(.Enter, .{}, .Submit)
-            }
-        } else if s.panel == Panel.Projects { v.key(.Enter, .{}, .OpenLocation) }
+            if needs_name(s.draft.verb) { v.key(.Enter, .{}, .Submit) }
+        } else if s.panel == Panel.Settings { v.key(.Enter, cmd, .SaveSettings) }
+        else if s.panel == Panel.Projects { v.key(.Enter, .{}, .OpenLocation) }
         return
     }
     v.key(.Char { ch: 'o' }, cmd, .Choose)
@@ -17,20 +16,14 @@ fn keys(s: State, mut v: ui.View<Msg>) {
     v.key(.Char { ch: '/' }, cmd, .Show(.Help))
     if s.projects.is_empty() { return }
     v.key(.Char { ch: 'r' }, cmd, .Refresh)
-    v.key(.Char { ch: 'b' }, cmd, .Show(.Branches))
+    v.key(.Char { ch: ',' }, cmd, .Show(.Settings))
     v.key(.Char { ch: 'n' }, cmd, .Start(.Create, "HEAD"))
     v.key(.Char { ch: 'f' }, cmd, .FocusSearch)
     v.key(.Char { ch: 'w' }, cmd, .CloseCurrent)
-    v.key(.Char { ch: '1' }, cmd, .Go(.History))
-    v.key(.Char { ch: '2' }, cmd, .Go(.Changes))
-    v.key(.Char { ch: '3' }, cmd, .Go(.Worktrees))
     v.key(.Char { ch: ']' }, ui.Mods { cmd: true, shift: true }, .NextTab(true))
     v.key(.Char { ch: '[' }, ui.Mods { cmd: true, shift: true }, .NextTab(false))
-    if s.projects[s.active].page == Page.Changes { v.key(.Enter, cmd, .Run(.Commit)) }
-    if s.projects[s.active].page == Page.History {
-        v.key(.Up, .{}, .Step(-1))
-        v.key(.Down, .{}, .Step(1))
-    }
+    v.key(.Up, .{}, .Step(-1))
+    v.key(.Down, .{}, .Step(1))
 }
 
 fn draw(_id: ui.app.Main, s: State, mut v: ui.View<Msg>) {
@@ -45,7 +38,6 @@ fn draw(_id: ui.app.Main, s: State, mut v: ui.View<Msg>) {
 
 fn workspace(s: State, mut v: ui.View<Msg>) {
     let p = s.projects[s.active]
-    let width = v.width()
     tabs(s, mut v)
     if !p.loaded {
         v.col("open", ui.Box { h: .Fill, gap: 14.0, align: .Center, justify: .Center }) { mut v =>
@@ -60,15 +52,7 @@ fn workspace(s: State, mut v: ui.View<Msg>) {
         }
         return
     }
-    navigation(p, mut v)
-    v.row("body", ui.Box { h: .Fill }) { mut v =>
-        v.col("main", ui.Box { h: .Fill }) { mut v =>
-            operation_bar(p.repo, mut v)
-            match p.page {
-                .History => history(p, width, mut v)
-                .Changes => changes(p, width, mut v)
-                .Worktrees => worktrees(s, width, mut v)
-            }
-        }
-    }
+    toolbar(s, mut v)
+    operation_bar(p.repo, mut v)
+    history(s, mut v)
 }

@@ -8,122 +8,245 @@ struct Commit {
     parents: Vec<str> = []
     author: str = ""
     date: str = ""
+    iso: str = ""
     subject: str = ""
     labels: Vec<u64> = []
     lane: u64 = 0
     color: u64 = 0
-    incoming: bool = false
     edges: Vec<Edge> = []
 }
 
-struct Rail { target: str = "", color: u64 = 0 }
+/// Who holds a column on one row: the commit a line is heading for, and its branch.
+@derive(Copy, Eq)
+struct Hold { parent: u64, branch: u64 }
 
-fn lane_for(rails: Vec<Rail>, oid: str) -> u64 {
-    for i in 0..rails.len() { if rails[i].target == oid { return i } }
-    rails.len()
+/// A commit's place while the graph is laid out. `held` lists its row's taken columns
+/// from the left, so the next free one is always the first to the right of them all.
+struct Slot {
+    parents: Vec<u64> = []
+    drawn: u64 = 0
+    placed: bool = false
+    lane: u64 = 0
+    branch: u64 = 0
+    held: Vec<Hold> = []
 }
 
-fn reserve(mut rails: Vec<Rail>, oid: str, color: u64) -> u64 {
-    let n = lane_for(rails, "")
-    let rail = Rail { target: oid.clone(), color }
-    if n == rails.len() { rails.push(move rail) } else { rails[n] = move rail }
-    n
+fn Slot.next_parent(s: Slot) -> Option<u64> { if s.drawn < s.parents.len() { .Some(s.parents[s.drawn]) } else { .None } }
+
+/// A colour comes free again below the row where its last branch ended.
+priv fn pick_color(mut ends: Vec<u64>, row: u64) -> u64 {
+    for i in 0..ends.len() { if row > ends[i] { return i } }
+    ends.push(0)
+    ends.len() - 1
 }
 
-/// Each open lane has one expected ancestor. Keep unrelated lines straight, continue
-/// the first parent in the node's lane, and bend joins to an already-open ancestor.
-fn connect(mut commits: Vec<Commit>) -> u64 {
-    let rails: Vec<Rail> = []
-    let paint: u64 = 0
-    for commit in mut commits {
-        let lane = lane_for(rails, commit.oid)
-        let incoming = lane < rails.len()
-        if !incoming {
-            lane = reserve(mut rails, commit.oid, paint)
-            paint += 1
-        }
-        let color = rails[lane].color
-        commit.lane = lane
-        commit.color = color
-        commit.incoming = incoming
-        let edges: Vec<Edge> = []
-        for j in 0..rails.len() {
-            if j != lane && !rails[j].target.is_empty() {
-                edges.push(Edge { from_lane: j, to_lane: j, color: rails[j].color })
+/// Draw one line from `from` to `to` a row at a time. Each row it passes gives it the first
+/// free column on the right. It joins its parent, or a line already heading there on `join`.
+priv fn trace(mut rows: Vec<Slot>, mut commits: Vec<Commit>, from: u64, to: u64, branch: u64, color: u64, join: bool) -> u64 {
+    let lane = rows[from].lane
+    for row in from + 1..rows.len() {
+        let next = rows[row].held.len()
+        let met = row == to
+        if row == to && rows[row].placed { next = rows[row].lane }
+        else if join {
+            for k in 0..rows[row].held.len() {
+                if rows[row].held[k] == (Hold { parent: to, branch }) { next = k; met = true; break }
             }
         }
-        rails[lane] = Rail {}
-        for j in 0..commit.parents.len() {
-            let parent = commit.parents[j]
-            if parent.is_empty() { continue }
-            let to = lane_for(rails, parent)
-            if to == rails.len() {
-                if j == 0 {
-                    to = lane
-                    rails[lane] = Rail { target: parent.clone(), color }
-                } else {
-                    to = reserve(mut rails, parent, paint)
-                    paint += 1
-                }
-            }
-            edges.push(Edge { from_lane: lane, to_lane: to, color: rails[to].color })
-        }
-        commit.edges = move edges
+        commits[row - 1].edges.push(Edge { from_lane: lane, to_lane: next, color })
+        if next == rows[row].held.len() { rows[row].held.push(Hold { parent: to, branch }) }
+        lane = next
+        if met { break }
     }
-    std.num.max(1u64, rails.len())
+    lane
+}
+
+/// Lay out whole branches, newest first. A branch keeps to the right of every line that
+/// started above it, so a new tip appears at the right edge and never in a gap further left.
+fn connect(mut commits: Vec<Commit>) -> u64 {
+    let n = commits.len()
+    let at: Map<str, u64> = Map.new()
+    for i in 0..n { at.insert(commits[i].oid.clone(), i); commits[i].edges = [] }
+    // Lines to parents that aren't loaded run on to a last, empty row.
+    let away = n + 1
+    let rows: Vec<Slot> = []
+    for i in 0..n {
+        let parents: Vec<u64> = []
+        for p in commits[i].parents {
+            if p.is_empty() { continue }
+            let to = at.lookup(p) ?? away
+            parents.push(if to > i { to } else { away })
+        }
+        rows.push(Slot { parents })
+    }
+    rows.push(Slot {})
+    let ends: Vec<u64> = []
+    let paints: Vec<u64> = []
+    let start: u64 = 0
+    while start < n {
+        let first = rows[start].next_parent()
+        if rows[start].placed && first.is_none() { start += 1; continue }
+        // Both ends have a place, so this merge line belongs to its parent's branch.
+        if rows[start].placed && first is .Some(to) {
+            if to < n && rows[to].placed {
+                let branch = rows[to].branch
+                let _ = trace(mut rows, mut commits, start, to, branch, paints[branch], true)
+                rows[start].drawn += 1
+                continue
+            }
+        }
+        // Otherwise a new branch follows first parents down until it meets an older one.
+        let color = pick_color(mut ends, start)
+        let branch = paints.len()
+        paints.push(color)
+        if !rows[start].placed {
+            rows[start].placed = true
+            rows[start].branch = branch
+            rows[start].lane = rows[start].held.len()
+            rows[start].held.push(Hold { parent: start, branch })
+        }
+        let row = start
+        while rows[row].next_parent() is .Some(to) {
+            let known = to < n && rows[to].placed
+            let lane = trace(mut rows, mut commits, row, to, branch, color, false)
+            rows[row].drawn += 1
+            if to >= n { row = n; break }
+            row = to
+            if known { break }
+            rows[to].placed = true
+            rows[to].branch = branch
+            rows[to].lane = lane
+        }
+        ends[color] = row
+    }
+    let widest: u64 = 1
+    for i in 0..n {
+        commits[i].lane = rows[i].lane
+        commits[i].color = paints[rows[i].branch]
+        widest = std.num.max(widest, rows[i].held.len())
+    }
+    widest
 }
 
 fn parse_log(raw: str, limit: u64) -> Vec<Commit> {
     let fields = raw.split("\0")
     let rows: Vec<Commit> = []
     let i: u64 = 0
-    while i + 4 < fields.len() && rows.len() <= limit {
+    while i + 4 < fields.len() && (limit == 0 || rows.len() <= limit) {
         if fields[i].is_empty() { break }
         let parents: Vec<str> = []
         if !fields[i + 1].is_empty() { parents = fields[i + 1].split(" ") }
+        let date = fields[i + 3].split_once("|") ?? std.text.Pair { before: fields[i + 3].clone(), after: "" }
         rows.push(Commit {
             oid: fields[i].clone(), parents, author: fields[i + 2].clone(),
-            date: fields[i + 3].clone(), subject: fields[i + 4].clone()
+            date: date.before.clone(), iso: date.after.clone(), subject: fields[i + 4].clone()
         })
         i += 5
     }
     rows
 }
 
-fn load_history(g: Git, mut r: Snapshot, scope_ref: str, limit: u64)
-        needs { std.sys.Process } fails { Problem } {
-    let args: Vec<str> = ["log", "--topo-order", "-z", "--max-count=${limit + 1}",
-        "--format=%H%x00%P%x00%an%x00%as%x00%s"]
-    if scope_ref.is_empty() {
+/// What the toolbar asks for. No refs means every branch and no authors means everyone.
+@derive(Eq)
+struct Scope {
+    refs: Vec<str> = []
+    authors: Vec<str> = []
+    hide_remotes: bool = false
+}
+
+fn flip(mut names: Vec<str>, name: str) {
+    for i in 0..names.len() {
+        if names[i] == name { let _ = names.try_remove(i); return }
+    }
+    names.push(name.clone())
+}
+
+/// Git reads an author as a basic regular expression over `Name <email>`.
+fn author_pattern(name: str) -> str {
+    let text = name.replace("\\", "\\\\")
+    for mark in [".", "*", "[", "^", "$"] { text = text.replace(mark, "\\$mark") }
+    "--author=^$text <"
+}
+
+fn log_args(scope: Scope, has_head: bool, limit: u64) -> Vec<str> {
+    let day = if std.os.target() is .Windows { "%d" } else { "%-d" }
+    let args: Vec<str> = ["log", "--date-order", "-z", "--format=%H%x00%P%x00%an%x00%ad%x00%s",
+        "--date=format-local:$day %b %Y %H:%M|%Y-%m-%d %H:%M"]
+    if limit > 0 { args.push("--max-count=${limit + 1}") }
+    for name in scope.authors { args.push(author_pattern(name)) }
+    if scope.refs.is_empty() {
         args.push("--branches")
-        args.push("--remotes")
+        if !scope.hide_remotes { args.push("--remotes") }
         args.push("--tags")
-        if !r.oid.is_empty() { args.push("HEAD") }
+        if has_head { args.push("HEAD") }
     } else {
         args.push("--end-of-options")
-        args.push(scope_ref.clone())
+        for ref in scope.refs { args.push(ref.clone()) }
     }
     args.push("--")
-    let raw = execute(g, r.root, args, .Display)?
+    args
+}
+
+/// The current branch leads the names that point to the same commit.
+fn attach_labels(mut log: Vec<Commit>, refs: Vec<Ref>, branch: str, hide_remotes: bool) {
+    let positions: Map<str, u64> = Map.new()
+    for i in 0..log.len() {
+        log[i].labels = []
+        positions.insert(log[i].oid.clone(), i)
+    }
+    for current in [true, false] {
+        for i in 0..refs.len() {
+            if hide_remotes && refs[i].kind == RefKind.Remote { continue }
+            if (refs[i].kind == RefKind.Local && refs[i].name == branch) != current { continue }
+            if positions.lookup(refs[i].oid) is .Some(row) { log[row].labels.push(i) }
+        }
+    }
+}
+
+fn load_history(g: Git, mut r: Snapshot, limit: u64) needs { std.sys.Process } fails { Problem } {
+    let raw = execute(g, r.root, log_args(r.scope, !r.oid.is_empty(), limit), .Log)?
     r.log = parse_log(raw, limit)
     r.more = r.log.len() > limit
     if r.more { let _ = r.log.try_pop() }
-    let positions: Map<str, u64> = Map.new()
-    for i in 0..r.log.len() { positions.insert(r.log[i].oid.clone(), i) }
-    // The description column may fit only one badge. Reserve it for the
-    // current branch before other names pointing to the same object.
-    for current in [true, false] {
-        for i in 0..r.refs.len() {
-            if (r.refs[i].kind == RefKind.Local && r.refs[i].name == r.branch) != current { continue }
-            if positions.lookup(r.refs[i].oid) is .Some(row) { r.log[row].labels.push(i) }
-        }
-    }
+    attach_labels(mut r.log, r.refs, r.branch, r.scope.hide_remotes)
     r.lanes = connect(mut r.log)
 }
 
-fn matches(r: Snapshot, c: Commit, needle: str) -> bool {
-    if needle.is_empty() || c.oid.contains(needle) || c.date.contains(needle)
-        || std.text.lower(c.subject).contains(needle) || std.text.lower(c.author).contains(needle) { return true }
-    for i in c.labels { if std.text.lower(r.refs[i].name).contains(needle) { return true } }
-    false
+const FOUND_LIMIT: u64 = 300
+
+/// Search every commit in scope, not only the loaded ones. An ID matches from its
+/// start, whether it is eight characters or the whole hash.
+fn find_commits(g: Git, j: Job) -> Vec<Commit> needs { std.sys.Process } fails { Problem } {
+    let needle = std.text.lower(j.query.trim())
+    let named: Set<str> = Set.new()
+    for ref in j.refs { if std.text.lower(ref.name).contains(needle) { let _ = named.insert(ref.oid.clone()) } }
+    let all = parse_log(execute(g, j.root, log_args(j.scope, !j.oid.is_empty(), 0), .Log)?, 0)
+    let found: Vec<Commit> = []
+    for c in move all {
+        if found.len() >= FOUND_LIMIT { break }
+        if named.contains(c.oid) || matches(c, needle) { found.push(move c) }
+    }
+    found
+}
+
+fn matches(c: Commit, needle: str) -> bool {
+    needle.is_empty() || c.oid.starts_with(needle)
+        || std.text.lower(c.date).contains(needle) || c.iso.contains(needle)
+        || std.text.lower(c.subject).contains(needle) || std.text.lower(c.author).contains(needle)
+}
+
+@derive(Eq)
+struct Author { name: str, count: u64 }
+
+fn read_authors(g: Git, root: str) -> Vec<Author> needs { std.sys.Process } fails { Problem } {
+    let counts: Map<str, u64> = Map.new()
+    let names: Vec<str> = []
+    for name in execute(g, root, ["log", "--all", "--format=%an"], .Log)?.lines() {
+        if name.is_empty() { continue }
+        if counts.lookup(name) is .Some(n) { counts.insert(name.clone(), n + 1) }
+        else { counts.insert(name.clone(), 1); names.push(name.clone()) }
+    }
+    let list = [Author { name: name.clone(), count: counts.lookup(name) ?? 0 } for name in names]
+    list.sort_by { (a: Author, b: Author) -> std.Ordering => b.count.cmp(a.count) }
+    list
 }

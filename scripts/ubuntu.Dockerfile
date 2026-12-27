@@ -11,7 +11,7 @@ RUN ./scripts/ubuntu-wgpu.sh
 COPY app/package.blood app/package.lock app/
 RUN ./scripts/blood pkg fetch
 COPY app/ app/
-COPY scripts/build-ubuntu.sh scripts/
+COPY scripts/build-ubuntu.sh scripts/version.sh scripts/
 COPY assets/ assets/
 RUN ./scripts/build-ubuntu.sh
 

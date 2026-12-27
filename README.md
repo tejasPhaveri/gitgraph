@@ -1,16 +1,16 @@
 # DAL-gitgraph
 
-DAL-gitgraph is a native Git client for Apple Silicon Macs and Ubuntu desktops. Its interface and Git integration are written in [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23). It opens local working trees in project tabs and uses the Git executable on your system. You can run the app without installing Blood, an editor or a web runtime.
+DAL-gitgraph is a native Git client for Apple Silicon Macs, Ubuntu desktops and Windows. Its interface and Git integration are written in [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23). It opens local working trees in project tabs and uses the Git executable on your system. You can run the app without installing Blood, an editor or a web runtime.
 
 ![DAL-gitgraph showing the commit graph and three project tabs in a temporary repository](docs/history.png)
 
 ## Install
 
-Download the package for your machine from [GitHub Releases](https://github.com/DevAccel-Labs/DAL-gitgraph/releases/latest). The release also includes SHA-256 checksums and a source archive.
+Download the package for your machine from [GitHub Releases](https://github.com/DevAccel-Labs/DAL-gitgraph/releases/latest). The release also includes SHA-256 checksums and a source archive. You only do this once: after that, the app [updates itself](#updates).
 
 ### macOS on Apple Silicon
 
-Use macOS 15 or later with Git available. Unzip `DAL-gitgraph-macOS-arm64.zip` and open `DAL-gitgraph.app`. The app uses an ad hoc signature. It has no Developer ID signature or Apple notarization. macOS may ask you to review a downloaded copy. You can also build locally using the instructions below.
+Use macOS 15 or later with Git available. Unzip `DAL-gitgraph-macOS-arm64.zip`, move `DAL-gitgraph.app` to the Applications folder and open it from there. The app uses an ad hoc signature. It has no Developer ID signature or Apple notarization. macOS may ask you to review a downloaded copy. You can also build locally using the instructions below.
 
 ### Ubuntu 24.04 and 26.04 LTS
 
@@ -18,11 +18,15 @@ Run `dpkg --print-architecture`. Choose the `amd64` package for x86-64 or the `a
 
 ```sh
 sudo apt update
-sudo apt install "./dal-gitgraph_0.2.0_$(dpkg --print-architecture).deb"
+sudo apt install "./dal-gitgraph_0.3.0_$(dpkg --print-architecture).deb"
 dal-gitgraph
 ```
 
-The package installs a desktop launcher and a private copy of wgpu-native. APT installs Git, Zenity, fonts, the Vulkan loader and Mesa drivers. The app uses Wayland or X11. The release tests exercise both window systems with Mesa software rendering. Use **Open by path** if a desktop picker is unavailable. **Open in file manager** uses `xdg-open` and needs a configured file manager.
+The package installs a desktop launcher and a private copy of wgpu-native. APT installs Git, Zenity, fonts, the Vulkan loader and Mesa drivers. The app uses Wayland or X11. The release tests exercise both window systems with Mesa software rendering. Use **Open by path** if a desktop picker is unavailable. Links open through `xdg-open`.
+
+### Windows 10 and 11 (experimental)
+
+Run `DAL-gitgraph-Windows-x64-Setup.exe` on a 64-bit x86 PC with [Git for Windows](https://git-scm.com/download/win) installed. It installs for your user only and needs no administrator rights. The program isn't code-signed, so SmartScreen may warn you: choose **More info**, then **Run anyway**. Blood labels its Windows support experimental, and so is this build.
 
 ### Ubuntu under WSL 2
 
@@ -35,11 +39,21 @@ dal-gitgraph --repo "$PWD"
 
 The release tests covered X11 and Wayland in Ubuntu containers. WSLg has not been tested directly on Windows.
 
+### Updates
+
+DAL-gitgraph looks for a new version 15 seconds after it starts and then once an hour. When there is one, a button appears beside the tabs: **Update** downloads it, and **Restart to update** installs it and reopens your repositories. Settings shows your version, has a **Check for updates** button and lets you turn the automatic check off.
+
+The releases are in a private repository, so updating uses the [GitHub CLI](https://cli.github.com). Install it and run `gh auth login` once with an account that can see the repository.
+
+Every update is checked before it replaces anything. The app accepts only a newer version whose description carries a valid Ed25519 signature from the project's key, and whose file matches the signed size and SHA-256 checksum. On macOS and Windows it also starts the new version once to prove that it runs. If a step fails, the version you have stays in place.
+
+On macOS and Windows the app replaces itself. On Ubuntu, APT installs the package and your desktop asks for your password. Version 0.2.0 and earlier can't update themselves, so install 0.3.0 by hand.
+
 ### Open a project
 
 Choose **Open repository** and pick a trusted working tree or one of its subfolders. **Open by path** also accepts absolute paths and home-relative paths starting with `~/`. Select **+** to open another repository. Click the DAL-gitgraph mark at the upper left or use **⌘T** on macOS or **Ctrl+T** on Ubuntu to see all tabs and recent folders.
 
-To explore without touching a personal project, run the following in a source checkout. It creates a temporary repository with merge commits, branches, tags, three working trees, a stash, a partially staged file and a local bare remote. The app skips session persistence for this launch.
+To explore without touching a personal project, run the following in a source checkout. It creates a temporary repository with merge commits, branches, tags, three working trees and a local bare remote. The app skips session persistence for this launch.
 
 ```sh
 repo=$(./scripts/sample.sh)
@@ -52,39 +66,46 @@ esac
 
 ## Working with Git
 
-- **History** shows commits in topological order. Click a row for its message, author, references and files, then a file to see its patch. Use **Compare with…** and choose a second commit to compare them. Merge details use the first parent. Hover over a row or open its details to find **…** for branch, tag, checkout, cherry-pick and revert actions.
-- **Search** opens with **⌘F** or the magnifying glass. It covers the loaded commits by author, subject, date, reference or ID. Escape clears the search. **Load older commits** adds 180 at a time. Search results hide connecting lines across missing rows.
-- **Branches and tags** share a picker. Click the current branch at the upper right or press **⌘B**. Select a name or click a graph badge to see actions such as switch, track, rename, merge, rebase and delete. Choose **Show history** to narrow the graph to that reference. Click **×** beside the reference to restore all branches.
-- **[Changes](docs/changes.png)** separates staged and unstaged files. A partially staged file appears in both groups. Select an entry to review its diff and stage or unstage the file. Hover over a row for a **+** or **−** shortcut. Supported text files with multiple hunks also have per-hunk actions. Typing a commit message reveals the optional description. A commit includes only staged content.
-- **[Worktrees](docs/worktrees.png)** lets you create a branch in a new folder or choose **Use existing branch…** when a local branch is free. The folder picker selects a parent directory. Open a linked worktree in a tab or switch to an existing tab. Use the row’s **…** menu to copy its path, reveal the folder, lock or unlock a linked worktree, or remove a clean linked directory. Removal leaves its branch in place.
-- **Repository actions** are in **…** at the upper right. **Fetch** updates configured remotes, **Pull** requires a fast-forward and **Push** shows the remote and destination branch before publishing. The arrows next to the branch show incoming and outgoing commit counts when they are nonzero.
-- **Stashes** in Changes include tracked and untracked changes. Applying one keeps the original entry.
+- **History** shows the newest commits first and never places a parent above its child. Click a row to open its details in place: hash, parents, people, date, message and changed files. Click it again to close them. Merge details use the first parent.
+- **Branches** and **Authors** in the toolbar are dropdowns with a filter. Choose as many names as you like, or **Show All**. **Show Remote Branches** includes or hides remote branches. Commits of chosen authors show without connecting lines because the graph has gaps between them.
+- **Search** opens with **⌘F** or the magnifying glass. It covers every commit in the chosen branches, not only the loaded ones. Type part of a message, an author, a date such as `2026-12-26` or `26 Dec 2026 17:42`, a branch name, or the start of a commit hash of any length. Escape clears the search.
+- **Columns** resize when you drag a divider in the table header. Right-click the header to hide or show columns.
+- **Branch actions** open when you click or right-click a branch label: check out, rename, delete, delete on the remote, push, merge, pull or rebase, create a pull request, select in the Branches dropdown and copy the name. Deleting, merging, pulling and rebasing ask first. Git refuses to delete a remote branch that gained commits since your last fetch.
+- **Commit actions** open when you right-click anywhere else in a row, or with **…** when you hover over it: tag, branch, checkout, cherry-pick, revert, merge, rebase, reset and copy. **Reset** asks whether to keep the changes staged, keep them unstaged or discard them.
+- **Compare** two commits: open one, then hold ⌘ (Ctrl on Ubuntu) and click the other.
+- **Diffs** open when you click a file. Switch between **Unified** and **Side by side**. Changed characters stand out inside a changed line. Long lines wrap, and unchanged lines collapse into a bar: click it to show them all, or use its arrows to show 20 at a time. The buttons beside the layout turn wrapping and collapsing off. The app remembers these choices.
+- **Pull requests** appear as a number on the branch label. Green is open, grey is a draft, purple is merged and red is closed. Click the number to open it on GitHub. **Create Pull Request…** fills in the destination branch from Settings and pushes the branch first if the remote doesn't have it. This uses the [GitHub CLI](https://cli.github.com). Install it and run `gh auth login` once.
+- **Settings** (the gear) saves your name and email to the global Git configuration, and the destination branch for new pull requests in the current repository. Without a choice, that is the remote's default branch.
+
+![Commit details open under their row](docs/details.png)
+
+- Staging, committing, stashes and worktrees are left to your editor or Git itself.
 - **Conflicts** show an operation banner for merge, rebase, cherry-pick and revert. Edit conflicted files in your editor, stage the resolution, then choose **Continue**. **Abort** asks for confirmation and may discard conflict resolutions.
 
 ### Keyboard shortcuts
 
-On Ubuntu, use **Ctrl** for **⌘**, **Shift** for **⇧** and **Enter** for **Return** throughout this guide.
+On Ubuntu and Windows, use **Ctrl** for **⌘**, **Shift** for **⇧** and **Enter** for **Return** throughout this guide.
 
 | Keys | Action |
 | --- | --- |
 | ⌘O / ⌘T / ⌘W | Open a folder, show projects, close a tab |
 | ⇧⌘[ / ⇧⌘] | Previous or next project |
-| ⌘1 / ⌘2 / ⌘3 | History, changes, worktrees |
-| ⌘B / ⌘N | Find a reference or create a branch |
-| ⌘F / ↑ / ↓ | Search and inspect loaded commits |
+| ⌘N | Create a branch |
+| ⌘F / ↑ / ↓ | Search every commit, open the previous or next one |
 | ⌘R | Refresh the active project |
-| ⌘Return | Commit staged files in Changes or confirm an open form |
+| ⌘, | Settings |
+| ⌘Return | Confirm an open form |
 | Esc / ⌘/ | Dismiss or clear a selection, show shortcuts |
 
 ## Behavior and limits
 
-DAL-gitgraph uses ordinary Git arguments, literal pathspecs and the existing Git configuration. Git hooks, filters and credential helpers can run, so use trusted repositories. Remote operations use your existing credentials with terminal prompts disabled. There is no built-in login flow, clone wizard, force push, hard reset or conflict editor.
+DAL-gitgraph uses ordinary Git arguments, literal pathspecs and the existing Git configuration. Git hooks, filters and credential helpers can run, so use trusted repositories. Remote operations use your existing credentials with terminal prompts disabled. Pull requests use the GitHub CLI and its login. There is no built-in login flow, clone wizard, force push or conflict editor.
 
-The active repository refreshes locally about every 15 seconds while idle. DAL-gitgraph checks the repository root and HEAD before applying edits. It compares staged paths, modes and object IDs again before a commit, and checks hunk content before applying a partial change. These checks help detect changes from other clients. Git's own locking and conflict rules still apply. Branch deletion uses `git branch -d`. Removal is restricted to unlocked, non-current linked worktrees with no reported local or ignored files.
+The active repository refreshes locally about every 15 seconds while idle, and its pull requests about every two minutes. DAL-gitgraph checks the repository root and HEAD before applying edits. These checks help detect changes from other clients. Git's own locking and conflict rules still apply. Branch deletion uses `git branch -d`.
 
-The app saves open tabs, the active tab index and recent folders in `~/Library/Application Support/DAL-gitgraph/session.json` on macOS or `~/.config/DAL-gitgraph/session.json` on Ubuntu. The app honors an absolute `XDG_CONFIG_HOME` in place of `~/.config`. If this file does not exist, DAL-gitgraph reopens tabs and recent folders from the previous version. It leaves the earlier session file untouched. Commit drafts are kept in memory per tab and disappear when a tab closes or the app quits. Use `--no-session` to skip reading and writing session state. You can repeat `--repo PATH` and select an initial page with `--changes` or `--worktrees`.
+The app saves open tabs, recent folders, column widths, the diff view choices and pull request destinations in `~/Library/Application Support/DAL-gitgraph/session.json` on macOS `~/.config/DAL-gitgraph/session.json` on Ubuntu or `%LOCALAPPDATA%\DAL-gitgraph\session.json` on Windows. Downloaded updates go in an `updates` folder beside it. The app honors an absolute `XDG_CONFIG_HOME` in place of `~/.config`. If this file does not exist, DAL-gitgraph reopens tabs and recent folders from the previous version. It leaves the earlier session file untouched. Use `--no-session` to skip reading and writing session state. You can repeat `--repo PATH`.
 
-Patch capture is bounded at 4 MiB, with up to 12,000 displayed lines and 280 lines per page. Individual long lines are shortened. Partial staging is available for complete, supported text diffs. Binary, renamed, mode-changing and new files use whole-file actions. Non-UTF-8 paths fail closed. Use Git directly for unusually large output or unsupported paths.
+Patch capture is bounded at 4 MiB, with up to 12,000 displayed lines, split into pages. Non-UTF-8 paths fail closed. Use Git directly for unusually large output or unsupported paths.
 
 ## Build on macOS
 
@@ -96,9 +117,11 @@ make verify
 open dist/DAL-gitgraph.app
 ```
 
-`make mac` runs checks, lint and the native test suite, then builds and ad-hoc signs the release app and makes the Mac ZIP. `make verify` extracts the ZIP, checks the signature and linked libraries, renders fourteen views, runs a live window test and checks that sample refs and working state are unchanged. This needs a signed-in Mac desktop with Metal. `make test` runs the test suite separately. `make icon` rebuilds the bundled vector-derived icon with Swift and iconutil. `make source` packages the sources, scripts, notices and screenshots.
+`make mac` runs checks, lint and the native test suite, then builds and ad-hoc signs the release app and makes the Mac ZIP. `make verify` extracts the ZIP, checks the signature and linked libraries, renders every screen, runs a live window test with a real right-click and checks that sample refs and working state are unchanged. This needs a signed-in Mac desktop with Metal. `make test` runs the test suite separately. `make icon` rebuilds the bundled vector-derived icon with Swift and iconutil. `make source` packages the sources, scripts, notices and screenshots.
 
-The project uses the Blood UI, UI app and desktop packages. Their license and notices ship under `assets/Blood` and in the app bundle.
+The only code outside Blood is in `app/native`. It passes right-clicks to the UI, which the toolkit drops on macOS, smooths text there, and opens the folder picker and links on macOS and Windows. On Ubuntu and Windows, click a label or use **…** instead.
+
+The project uses the Blood UI and UI app packages. Their license and notices ship under `assets/Blood` and in the app bundle.
 
 ## Build and verify Ubuntu packages
 
@@ -113,14 +136,21 @@ The Ubuntu 24.04 build image downloads the matching [Blood compiler](https://git
 
 The build runs checks, lint and native tests. A second Ubuntu image installs the resulting Debian package, renders eight screens and opens live windows on Xvfb and Weston as an unprivileged user. It verifies the installed files and the renderer path. It also checks that Git state, refs and the saved session are unchanged. The package is exported to `dist/` only after these checks pass. The same installers were also tested on Ubuntu 26.04 LTS.
 
-## Native Windows status
+## Build on Windows
 
-[Blood's UI documentation](https://github.com/anomalyco/blood/blob/v0.0.23/pkg/ui/README.md) classifies its Win32, Direct3D 12 and DirectWrite backend as experimental. The [Windows build guide](https://github.com/anomalyco/blood/blob/v0.0.23/docs/windows-bootstrap.md) distinguishes compiler support from desktop UI testing.
-
-On the Mac, `make windows-check` successfully generated Windows x64 LLVM IR and compiled all generated modules to AMD64 COFF objects. This verifies the Blood code generation path. The native Windows C modules, SDK link, window, Git for Windows behavior and packaging remain unverified. The Ubuntu installer is the option for WSL 2. This release has no native Windows executable.
-
-The included `scripts/check-windows.ps1` is a separate native build and window smoke test for a Windows machine. It needs Blood 0.0.23, Git, Clang, LLD, Visual Studio C++ Build Tools and the Windows SDK. Run it from PowerShell in an x64 Native Tools environment. It builds a release executable and opens a disposable Git repository.
+Blood's [Windows support](https://github.com/anomalyco/blood/blob/v0.0.23/docs/windows-bootstrap.md) and its Direct3D 12 window backend are experimental. Install Git, PowerShell 7, Clang 16 or newer with `lld-link`, the Visual Studio C++ Build Tools with a Windows SDK, and [Inno Setup 6](https://jrsoftware.org/isinfo.php). From an x64 Native Tools prompt, run
 
 ```powershell
-pwsh -File .\scripts\check-windows.ps1
+pwsh -File .\scripts\build-windows.ps1
 ```
+
+The script downloads the pinned compiler and verifies its checksum. It runs checks, lint and the native tests, opens a live window on a temporary repository, and writes the program and its setup to `dist`. On a Mac, `make windows-check` only checks that the Blood code compiles for Windows.
+
+## Release
+
+1. Set the version with `scripts/version.sh 1.2.3` and commit.
+2. Build that commit on each system: `make mac source` on a Mac, `make ubuntu` for `amd64` and `arm64` on Linux, and `scripts/build-windows.ps1` on Windows. Copy the packages into `dist` on the Mac.
+3. Run `scripts/release.sh --local` to sign them into `dist/feed`. Test the update from an older build with `scripts/verify-update-mac.sh`, `scripts/verify-update-ubuntu.sh` and `scripts/verify-update-windows.ps1`.
+4. Run `scripts/release.sh NOTES.md` to upload a draft, then `scripts/release.sh --publish`. Installed apps offer the update within an hour.
+
+The signing key is in the login keychain of the Mac that makes releases, as **DAL-gitgraph update signing key**. Keep a backup somewhere safe and never commit it. Installed apps trust only this key, so without it they can't update and everyone has to install by hand again.

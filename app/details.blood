@@ -1,0 +1,145 @@
+namespace dal_gitgraph
+
+const DETAILS: f32 = 250.0
+
+fn status_color(code: str) -> u32 {
+    match code { "A" | "?" | "C" => GREEN, "R" => BLUE, "D" | "U" => RED, _ => GOLD }
+}
+
+/// One line of the file tree: a folder, or the file at `index`.
+struct Leaf { name: str, depth: u64, file: Option<u64> = .None }
+
+/// Files arrive sorted by path, so each folder's files are together. A folder
+/// whose files all sit in one subfolder shares a line with it.
+fn file_tree(files: Vec<Change>) -> Vec<Leaf> {
+    let rows: Vec<Leaf> = []
+    let open: Vec<str> = []
+    for i in 0..files.len() {
+        let path = files[i].path
+        while !open.is_empty() && !path.starts_with(open[open.len() - 1]) { let _ = open.try_pop() }
+        loop {
+            let from = if open.is_empty() { 0u64 } else { open[open.len() - 1].len() }
+            let at = path.find_from("/", from) ?? path.len()
+            if at == path.len() { break }
+            let end = at + 1
+            loop {
+                let last = i
+                while last + 1 < files.len() && files[last + 1].path.starts_with(path[0..end]) { last += 1 }
+                let next = path.find_from("/", end) ?? path.len()
+                if next == path.len() || !files[last].path.starts_with(path[0..next + 1]) { break }
+                end = next + 1
+            }
+            rows.push(Leaf { name: path[from..end - 1].clone(), depth: open.len() })
+            open.push(path[0..end].clone())
+        }
+        rows.push(Leaf { name: filename(path), depth: open.len(), file: .Some(i) })
+    }
+    rows
+}
+
+priv fn fact(mut v: ui.View<Msg>, key: str, title: str, body: |mut ui.View<Msg>| -> ()) {
+    v.row(key, ui.Box { h: .Fixed(18.0), align: .Center, gap: 4.0 }) { mut v =>
+        label(mut v, "title", title, TEXT, 13.0, ui.FACE_SEMIBOLD)
+        body(mut v)
+    }
+}
+
+/// The toolkit has no underline, so a link draws its own.
+priv fn link(mut v: ui.View<Msg>, key: str, text: str, width: f32, move msg: Msg) {
+    let shown = fit(mut v, text, width, 13.0)
+    let w = v.measure_text(shown, ui.Font.sized(13.0, ui.FACE_REGULAR))
+    v.col(key, ui.Box { w: .Fixed(w), h: .Fixed(18.0), justify: .Center }) { mut v =>
+        v.on_click(move msg)
+        label(mut v, "text", shown, LINK)
+        v.rect("line", ui.Box { h: .Fixed(1.0), style: surface(mut v, LINK) })
+    }
+}
+
+priv fn person(mut v: ui.View<Msg>, name: str, email: str, width: f32) {
+    let shown = fit(mut v, name, width * 0.5, 13.0)
+    label(mut v, "name", shown)
+    if email.is_empty() { return }
+    let used = v.measure_text(shown, ui.Font.sized(13.0, ui.FACE_REGULAR)) + 24.0
+    v.row("address", ui.Box { w: .Hug, h: .Fill, align: .Center }) { mut v =>
+        label(mut v, "open", "<")
+        link(mut v, "email", email, width - used, .OpenUrl("mailto:$email"))
+        label(mut v, "close", ">")
+    }
+}
+
+fn commit_facts(p: Project, width: f32, mut v: ui.View<Msg>) {
+    let d = p.detail
+    let room = width - 110.0
+    v.scroll("facts-${d.oid}", ui.Box { h: .Fill, pad: ui.Insets.xy(10.0, 8.0) }) { mut v =>
+        if !p.compare.is_empty() {
+            fact(mut v, "range", "Comparing:") { mut v => label(mut v, "value", "${short_id(d.base)} → ${short_id(d.oid)}", TEXT) }
+        }
+        fact(mut v, "commit", "Commit:") { mut v =>
+            bounded(mut v, "value", d.oid, room, TEXT)
+            v.on_click(.Copy(d.oid.clone()))
+        }
+        if !d.parents.is_empty() {
+            fact(mut v, "parents", "Parents:") { mut v =>
+                let each = if d.parents.len() == 1 { room } else { 66.0 }
+                for i in 0..std.num.min(d.parents.len(), 6u64) {
+                    let oid = d.parents[i]
+                    link(mut v, "parent-$i", if d.parents.len() == 1 { oid.clone() } else { short_id(oid) }, each, .Select(oid.clone()))
+                }
+            }
+        }
+        fact(mut v, "author", "Author:") { mut v => person(mut v, d.author, d.author_email, room) }
+        fact(mut v, "committer", "Committer:") { mut v => person(mut v, d.committer, d.committer_email, room - 20.0) }
+        fact(mut v, "date", "Date:") { mut v => bounded(mut v, "value", d.date, room, TEXT) }
+        space_y(mut v, "gap", 18.0)
+        paragraph(mut v, "body", if d.body.is_empty() { "(No message)" } else { d.body.clone() }, TEXT)
+    }
+}
+
+const TREE_ROWS: u64 = 400
+
+fn commit_files(p: Project, width: f32, mut v: ui.View<Msg>) {
+    let files = p.detail.files
+    v.scroll("files-${p.detail.oid}", ui.Box { h: .Fill, pad: ui.Insets.xy(8.0, 6.0) }) { mut v =>
+        if files.is_empty() { nothing(mut v, "No file changes") }
+        let rows = file_tree(files)
+        for i in 0..std.num.min(rows.len(), TREE_ROWS) {
+            let leaf = rows[i]
+            let left = 4.0 + leaf.depth.to_f32() * 16.0
+            v.row_ix(i, ui.Box { h: .Fixed(22.0), align: .Center, gap: 7.0, pad: ui.Insets { left },
+                    style: hot(mut v, false, 3.0) }) { mut v =>
+                if leaf.file is .Some(k) {
+                    let file = files[k]
+                    v.on_click(.HistoryFile(file.clone()))
+                    icon(mut v, "icon", "doc.fill", "·", 0xc5c5c5, 14.0, 10.5)
+                    let name = if file.source.is_empty() { leaf.name.clone() } else { "${leaf.name}  ←  ${file.source}" }
+                    bounded(mut v, "name", name, width - left - 52.0, status_color(file.status))
+                } else {
+                    icon(mut v, "icon", "folder.fill", "▾", 0xc5c5c5, 14.0, 11.0)
+                    bounded(mut v, "name", leaf.name, width - left - 52.0, TEXT)
+                }
+            }
+        }
+        if rows.len() > TREE_ROWS { nothing(mut v, "${rows.len() - TREE_ROWS} more files") }
+    }
+}
+
+/// A commit opens in place, under its own row, and the graph runs on beside it.
+fn details_row(p: Project, log: Vec<Commit>, index: Option<u64>, col: Columns, mut v: ui.View<Msg>) {
+    let width = col.total() - col.graph
+    let left = std.f32.floor(width * 0.5)
+    v.row("details", ui.Box { h: .Fixed(DETAILS), style: surface(mut v, SIDEBAR) }) { mut v =>
+        if col.graph > 0.0 {
+            v.canvas("lanes", ui.Size { w: col.graph, h: DETAILS }) { mut c, _ =>
+                if index is .Some(i) { paint_passing(log[i], col.graph, mut c) }
+            }
+            vline(mut v, "graph-rule")
+        }
+        v.col("facts", ui.Box { w: .Fixed(left - 1.0), h: .Fill }) { mut v => commit_facts(p, left, mut v) }
+        vline(mut v, "rule")
+        v.col("files", ui.Box { h: .Fill }) { mut v => commit_files(p, width - left - 34.0, mut v) }
+        v.col("tools", ui.Box { w: .Fixed(32.0), h: .Fill, pad: ui.Insets.all(4.0) }) { mut v =>
+            glyph_button(mut v, "close", "xmark", "×", .ClearDetail, MUTED, 24.0)
+        }
+    }
+    v.rect("details-end", ui.Box { h: .Fixed(1.0), style: surface(mut v, RULE) })
+}

@@ -5,7 +5,7 @@ test "Git takes literal arguments and preserves paths with spaces" {
         let dir = std.r#test.TempDir.with_prefix("dal-gitgraph")?
         defer dir.close_quiet()
         let g = git_host()
-        let p = std.path.join(dir.path(), "a repo ü ")
+        let p = slashes(std.path.join(dir.path(), if std.os.target() is .Windows { " a repo ü" } else { "a repo ü " }))
         std.sys.Fs.make_dir_all(p)?
         let _ = execute(g, p, ["init", "-b", "main"])?
         assert resolve_root(g, p)? == p
@@ -13,7 +13,7 @@ test "Git takes literal arguments and preserves paths with spaces" {
         std.sys.write_text(std.path.join(p, file), "one\n")?
         let _ = execute(g, p, ["add", "--", file.clone()])?
         assert execute(g, p, ["ls-files", "-z"])? == "$file\0"
-        let bad = try resolve_root(g, dir.path())
+        let bad = try resolve_root(g, slashes(dir.path()))
         assert bad.is_err()
     }
 }

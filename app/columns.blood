@@ -1,0 +1,109 @@
+namespace dal_gitgraph
+
+@derive(Copy, Eq)
+enum Column { Graph, Description, Date, Author, Commit }
+
+fn Column.title(c: Column) -> str {
+    match c { .Graph => "Graph", .Description => "Description", .Date => "Date", .Author => "Author", .Commit => "Commit" }
+}
+
+/// Chosen widths, where zero follows the window, and hidden columns.
+@derive(std.Json, Copy, Eq)
+struct Layout {
+    graph: f32 = 0.0
+    date: f32 = 0.0
+    author: f32 = 0.0
+    commit: f32 = 0.0
+    hide_graph: bool = false
+    hide_date: bool = false
+    hide_author: bool = false
+    hide_commit: bool = false
+}
+
+fn Layout.hides(l: Layout, c: Column) -> bool {
+    match c { .Graph => l.hide_graph, .Date => l.hide_date, .Author => l.hide_author, .Commit => l.hide_commit, .Description => false }
+}
+
+fn flip_column(mut l: Layout, c: Column) {
+    match c {
+        .Graph => l.hide_graph = !l.hide_graph
+        .Date => l.hide_date = !l.hide_date
+        .Author => l.hide_author = !l.hide_author
+        .Commit => l.hide_commit = !l.hide_commit
+        .Description => {}
+    }
+}
+
+/// Widths on screen. A hidden column has none, and Description takes the rest.
+@derive(Copy, Eq)
+struct Columns {
+    graph: f32 = 0.0
+    subject: f32 = 0.0
+    date: f32 = 0.0
+    author: f32 = 0.0
+    commit: f32 = 0.0
+}
+
+fn Columns.total(c: Columns) -> f32 { c.graph + c.subject + c.date + c.author + c.commit }
+
+fn Columns.width(c: Columns, which: Column) -> f32 {
+    match which { .Graph => c.graph, .Description => c.subject, .Date => c.date, .Author => c.author, .Commit => c.commit }
+}
+
+const NARROW: f32 = 56.0
+const SUBJECT: f32 = 200.0
+
+priv fn pick(hidden: bool, chosen: f32, usual: f32) -> f32 {
+    if hidden { 0.0 } else if chosen > 0.0 { chosen } else { usual }
+}
+
+fn columns(width: f32, lanes: u64, l: Layout) -> Columns {
+    let c = Columns {
+        graph: pick(l.hide_graph, l.graph, std.num.clamp(lanes.to_f32() * LANE + 16.0, 84.0, std.num.max(150.0, width * 0.4)))
+        date: pick(l.hide_date, l.date, 130.0)
+        author: pick(l.hide_author, l.author, std.num.clamp(width * 0.075, 82.0, 130.0))
+        commit: pick(l.hide_commit, l.commit, 80.0)
+    }
+    // Widths chosen in a wide window give way in a narrow one, the graph first.
+    let rest = c.date + c.author + c.commit
+    if c.graph + rest + SUBJECT > width { c.graph = if c.graph > 0.0 { std.num.max(NARROW, width - rest - SUBJECT) } else { 0.0 } }
+    if c.graph + rest + SUBJECT > width {
+        let share = std.num.max(0.0, width - c.graph - SUBJECT) / rest
+        c.date = c.date * share
+        c.author = c.author * share
+        c.commit = c.commit * share
+    }
+    c.subject = width - c.graph - c.date - c.author - c.commit
+    c
+}
+
+/// Move the divider after `which`. Its neighbours trade width, except that
+/// Description always takes up whatever the others leave.
+fn drag_column(mut l: Layout, from: Columns, which: Column, dx: f32) {
+    let order = [Column.Graph, .Description, .Date, .Author, .Commit]
+    let next = Column.Description
+    let past = false
+    for c in order {
+        if past && from.width(c) > 0.0 { next = c; break }
+        if c == which { past = true }
+    }
+    let low = -room(from, which)
+    let high = room(from, next)
+    let move_by = std.num.clamp(dx, low, std.num.max(low, high))
+    set_width(mut l, which, from.width(which) + move_by)
+    set_width(mut l, next, from.width(next) - move_by)
+}
+
+priv fn room(c: Columns, which: Column) -> f32 {
+    std.num.max(0.0, c.width(which) - if which == Column.Description { SUBJECT } else { NARROW })
+}
+
+priv fn set_width(mut l: Layout, which: Column, w: f32) {
+    match which {
+        .Graph => l.graph = w
+        .Date => l.date = w
+        .Author => l.author = w
+        .Commit => l.commit = w
+        .Description => {}
+    }
+}

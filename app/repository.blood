@@ -21,8 +21,6 @@ struct Tree {
     bare: bool = false
 }
 
-struct Stash { oid: str, name: str, subject: str }
-
 @derive(Copy, Eq)
 enum Side { Index, Work, History }
 
@@ -41,43 +39,23 @@ struct Snapshot {
     upstream: str = ""
     ahead: u64 = 0
     behind: u64 = 0
-    // Only the staged mode, object, name and rename source are compared. Merely
-    // editing an unstaged file must not invalidate a ready commit.
-    index_state: str = ""
     changes: Vec<Change> = []
     changed_files: u64 = 0
     staged: u64 = 0
     refs: Vec<Ref> = []
     trees: Vec<Tree> = []
     remotes: Vec<str> = []
-    stashes: Vec<Stash> = []
     log: Vec<Commit> = []
     more: bool = false
     lanes: u64 = 1
     operation: str = ""
-    history_ref: str = ""
+    scope: Scope = Scope {}
+    default_branch: str = ""
 }
 
 fn Snapshot.head(r: Snapshot) -> str {
     if r.branch.is_empty() { return "Detached · ${short_id(r.oid)}" }
     r.branch.clone()
-}
-
-fn Snapshot.count(r: Snapshot, side: Side) -> u64 {
-    match side { .Index => r.staged, .Work => r.changes.len() - r.staged, .History => 0 }
-}
-
-fn Snapshot.unique_count(r: Snapshot) -> u64 {
-    r.changed_files
-}
-
-fn Snapshot.can_link(r: Snapshot, ref: Ref) -> bool {
-    ref.kind == RefKind.Local && ref.name != r.branch && r.tree_for(ref.name).is_empty()
-}
-
-fn Snapshot.has_free_branch(r: Snapshot) -> bool {
-    for ref in r.refs { if r.can_link(ref) { return true } }
-    false
 }
 
 fn Snapshot.tree_for(r: Snapshot, name: str) -> str {
@@ -143,10 +121,6 @@ fn parse_status(raw: str) -> Snapshot fails { Problem } {
             let y = line[3..4]
             if x != "." {
                 let old = if x == "R" || x == "C" { source.clone() } else { "" }
-                let parts = line.split(" ")
-                if parts.len() >= 8 {
-                    repo.index_state.push("$x\0${parts[4]}\0${parts[7]}\0$path\0$old\0")
-                }
                 repo.changes.push(Change { path: path.clone(), source: old, status: x.clone(), side: .Index })
             }
             if y != "." {
@@ -201,17 +175,6 @@ fn parse_refs(raw: str) -> Vec<Ref> {
     refs
 }
 
-fn parse_stashes(raw: str) -> Vec<Stash> {
-    let items: Vec<Stash> = []
-    let fields = raw.split("\0")
-    let i: u64 = 0
-    while i + 2 < fields.len() {
-        items.push(Stash { oid: fields[i].clone(), name: fields[i + 1].clone(), subject: fields[i + 2].clone() })
-        i += 3
-    }
-    items
-}
-
 fn status(g: Git, root: str) -> Snapshot needs { std.sys.Process } fails { Problem } {
     let data = execute(g, root, ["--no-optional-locks", "status", "--porcelain=v2", "--branch",
         "-z", "--renames", "--untracked-files=all"] )?
@@ -220,7 +183,7 @@ fn status(g: Git, root: str) -> Snapshot needs { std.sys.Process } fails { Probl
     repo
 }
 
-fn read_repo(g: Git, root: str, scope_ref: str, limit: u64) -> Snapshot
+fn read_repo(g: Git, root: str, scope: Scope, limit: u64) -> Snapshot
         needs { std.sys.Process, std.sys.Fs } fails { Problem } {
     let path = resolve_root(g, root)?
     let r = status(g, path)?
@@ -231,7 +194,6 @@ fn read_repo(g: Git, root: str, scope_ref: str, limit: u64) -> Snapshot
     r.trees = parse_trees(execute(g, path, ["worktree", "list", "--porcelain", "-z"])?)
     let remote_names = execute(g, path, ["remote"])?
     for name in remote_names.lines() { if !name.is_empty() { r.remotes.push(name.clone()) } }
-    r.stashes = parse_stashes(execute(g, path, ["stash", "list", "-z", "--format=%H%x00%gd%x00%s"], .Display)?)
     let gitdir = execute(g, path, ["rev-parse", "--absolute-git-dir"])?
     let dir = gitdir.strip_suffix("\n") ?? gitdir.clone()
     for marker in ["rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"] {
@@ -241,11 +203,30 @@ fn read_repo(g: Git, root: str, scope_ref: str, limit: u64) -> Snapshot
             break
         }
     }
-    // A branch or tag may disappear in another tab or a command-line client.
-    for ref in r.refs {
-        if ref.full == scope_ref { r.history_ref = scope_ref.clone(); break }
+    for line in refs.lines() {
+        let cols = line.split("\t")
+        if cols.len() > 5 && cols[0] == "refs/remotes/origin/HEAD" { r.default_branch = cols[5].strip_prefix("refs/remotes/origin/") ?? "" }
     }
-    let selected = r.history_ref.clone()
-    load_history(g, mut r, selected, limit)?
+    // A branch or tag may disappear in another tab or a command-line client.
+    r.scope = Scope { authors: scope.authors.clone(), hide_remotes: scope.hide_remotes }
+    for name in scope.refs {
+        for ref in r.refs { if ref.full == name { r.scope.refs.push(name.clone()); break } }
+    }
+    load_history(g, mut r, limit)?
     r
+}
+
+/// `origin/feature/x` splits after the longest matching remote name, which may hold a slash.
+fn split_remote(remotes: Vec<str>, name: str) -> std.text.Pair {
+    let best = ""
+    for remote in remotes { if name.starts_with("$remote/") && remote.len() > best.len() { best = remote.clone() } }
+    let branch = name.strip_prefix("$best/") ?? name.clone()
+    std.text.Pair { before: best, after: branch }
+}
+
+/// The name this reference has on the remote, which is what a pull request goes by.
+fn Snapshot.head_name(r: Snapshot, ref: Ref) -> str {
+    if ref.kind == RefKind.Remote { return split_remote(r.remotes, ref.name).after }
+    if ref.kind == RefKind.Local && !ref.upstream.is_empty() { return split_remote(r.remotes, ref.upstream).after }
+    ref.name.clone()
 }

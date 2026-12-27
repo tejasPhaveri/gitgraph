@@ -17,20 +17,14 @@ test "Linux folder selection preserves spaces and treats cancellation separately
     assert linux_selection(0, "") == FolderResult.Unavailable
 }
 
-test "folder picker can change a parent before naming a worktree and keeps the form on cancellation" {
+test "without a folder picker the app asks for a path" {
     let s = State {}
-    s.projects.push(Project { loaded: true, repo: Snapshot { root: "/home/dev/atlas" } })
-    open_action(mut s, .NewTree, "HEAD")
-    accept_folder(mut s, true, .Chosen("/tmp/working trees"))
-    edit(mut s, .Name, "fix/labels")
-    let path = std.path.join("/tmp/working trees", "atlas-fix-labels")
-    assert s.panel == Panel.Form && s.path == path
-    accept_folder(mut s, true, .Cancelled)
-    assert s.path == path && s.panel == Panel.Form
-    accept_folder(mut s, true, .Unavailable)
-    assert s.path == path && s.panel == Panel.Form && !s.note.is_empty()
-    accept_folder(mut s, false, .Unavailable)
+    accept_folder(mut s, .Cancelled)
+    assert s.panel == Panel.None
+    accept_folder(mut s, .Unavailable)
     assert s.panel == Panel.Projects
+    accept_folder(mut s, .Chosen("/tmp/working trees"))
+    assert s.pending.is_some() && s.panel == Panel.None
 }
 
 test "headless capture ignores synthetic controls without disabling ordinary launches" {

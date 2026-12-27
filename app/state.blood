@@ -1,30 +1,41 @@
 namespace dal_gitgraph
 
 @derive(Copy, Eq)
-enum Page { History, Changes, Worktrees }
+enum Panel { None, Projects, Form, Patch, Help, Error, Settings, Branches, Authors, BranchMenu, CommitMenu, ColumnMenu }
+
+/// Menus and dropdowns sit where they were opened. Other panels are centred dialogs.
+fn Panel.floats(p: Panel) -> bool {
+    match p { .Branches | .Authors | .BranchMenu | .CommitMenu | .ColumnMenu => true, _ => false }
+}
 
 @derive(Copy, Eq)
-enum Panel { None, Repository, Tree, Projects, Branches, TreeBranches, Branch, Commit, Form, Patch, Stashes, Help, Error }
+enum Field { Search, Name, Body, Base, Locate, Filter, UserName, UserEmail }
 
 @derive(Copy, Eq)
-enum Field { Search, Summary, Description, Name, Path, Locate, Filter }
+struct Spot { x: f32 = 0.0, y: f32 = 0.0, w: f32 = 0.0 }
+
+const PAGE: u64 = 300
 
 struct Project {
     repo: Snapshot = Snapshot {}
     loaded: bool = false
-    page: Page = .History
-    filter: str = ""
+    scope: Scope = Scope {}
     search: str = ""
-    limit: u64 = 180
+    found: Vec<Commit> = []
+    found_for: str = ""
+    finding: bool = false
+    limit: u64 = PAGE
     detail: Detail = Detail {}
     patch: Patch = Patch {}
     compare: str = ""
-    summary: str = ""
-    description: str = ""
-    finding: bool = false
+    authors: Vec<Author> = []
+    pulls: Vec<Pull> = []
+    pulls_note: str = ""
     diff_page: u64 = 0
-    show_all_lines: bool = false
+    opened: Vec<Opening> = []
 }
+
+fn Project.searching(p: Project) -> bool { !p.search.trim().is_empty() }
 
 struct State {
     projects: Vec<Project> = []
@@ -32,45 +43,61 @@ struct State {
     recent: Vec<str> = []
     persist: bool = false
     picker: bool = false
-    pick_tree: bool = false
-    custom_tree_path: bool = false
-    reveal: str = ""
     copy: str = ""
+    url: str = ""
     pending: Option<Job> = .None
     running: str = ""
     ticket: u64 = 0
     refreshing: bool = false
+    pulls_wanted: str = ""
+    pulls_loading: bool = false
+    quiet_refreshes: u64 = 0
     note: str = ""
     error: str = ""
     panel: Panel = .None
+    spot: Spot = Spot {}
     name: str = ""
-    path: str = ""
+    base: str = ""
+    body: str = ""
+    identity: Identity = Identity {}
     find_ref: str = ""
     location: str = ""
     selected_ref: u64 = 0
     selected_oid: str = ""
     draft: Action = Action { verb: .Create }
-    selected_tree: u64 = 0
+    destinations: Vec<Destination> = []
+    layout: Layout = Layout {}
+    grab: Columns = Columns {}
+    split_diff: bool = false
+    no_wrap: bool = false
+    whole_files: bool = false
     smoke: bool = false
     render_only: bool = false
+    updater: Updater = Updater {}
+    quit: bool = false
+    failed: bool = false
     width: f32 = 1300.0
     height: f32 = 814.0
 }
 
 enum Msg {
-    Tick, AutoRefresh, Refresh, Escape, CloseCurrent, Choose, ChooseParent,
+    Tick, AutoRefresh, Refresh, Escape, CloseCurrent, Choose,
     Open(str), OpenLocation, Activate(u64), Close(u64), NextTab(bool),
-    Go(Page), TreeMenu(u64), Show(Panel), Input(Field, str), FocusSearch, ClearSearch,
-    Branch(u64), Filter(str), More, Select(str), CommitMenu(str),
-    Compare(str), ClearDetail, Step(i64), File(Change), HistoryFile(Change), PageDiff(bool),
-    Wrap, Stage(Change), Hunk(u64), Run(Verb), Start(Verb, str), Submit, Remote(str),
-    Copy(str), CopyPatch, Reveal(str), Dismiss
+    Show(Panel), Drop(Panel, Spot), Input(Field, str), FocusSearch, ClearSearch,
+    BranchMenu(u64, Spot), CommitMenu(str, Spot), Checkout(u64),
+    ShowAll, ToggleRef(str), AllAuthors, ToggleAuthor(str), ToggleRemotes,
+    ToggleColumn(Column), ResetColumns, GrabColumn(Columns), DragColumn(Column, f32), DropColumn,
+    More, Select(str), CompareWith(str), ClearDetail, Step(i64), HistoryFile(Change), PageDiff(bool),
+    Wrap, WholeFiles, Reveal(Opening), SplitDiff(bool), Run(Verb), Start(Verb, str), Submit, Remote(str), KeepChanges(Keep), SaveSettings,
+    CheckUpdate(bool), NextUpdateStep, UpdateTick, AutoUpdates, Copy(str), CopyPatch, OpenUrl(str), Dismiss
 }
 
 fn State.session(s: State) -> Session {
     let paths: Vec<str> = []
     for p in s.projects { paths.push(p.repo.root.clone()) }
-    Session { projects: paths, selected: s.active, recents: s.recent.clone() }
+    Session { projects: paths, selected: s.active, recents: s.recent.clone(), layout: s.layout,
+        split_diff: s.split_diff, no_wrap: s.no_wrap, whole_files: s.whole_files, destinations: s.destinations.clone(),
+        version: APP_VERSION.clone(), manual_updates: s.updater.manual }
 }
 
 fn State.busy(s: State) -> bool { !s.running.is_empty() }
@@ -84,7 +111,10 @@ fn queue(mut s: State, move j: Job) {
         .Change => if j.action is .Some(a) { "${a.verb.label()}…" } else { "Updating…" }
         .Refresh => "Refreshing…"
         .Detail => "Loading commit…"
-        .Patch | .HistoryPatch => "Loading diff…"
+        .Patch => "Loading diff…"
+        .Search => "Searching…"
+        .SaveIdentity => "Saving…"
+        .Authors | .Pulls | .Identity => "Loading…"
     }
     s.pending = .Some(move j)
 }
@@ -92,8 +122,25 @@ fn queue(mut s: State, move j: Job) {
 fn refresh(mut s: State, background: bool = false) {
     if s.projects.is_empty() { return }
     let p = s.projects[s.active]
-    let j = Job { kind: .Refresh, root: p.repo.root.clone(), filter: p.filter.clone(), limit: p.limit,
-        file: p.patch.file.clone(), want_preview: p.page == Page.Changes, background }
+    let j = Job { kind: .Refresh, root: p.repo.root.clone(), scope: p.scope.clone(), limit: p.limit, background }
+    queue(mut s, move j)
+}
+
+/// Catch up with a scope or search that changed while another command was running.
+fn follow(mut s: State) {
+    if s.busy() || s.projects.is_empty() { return }
+    let p = s.projects[s.active]
+    if !p.loaded { return }
+    if p.scope != p.repo.scope { refresh(mut s, true); return }
+    let query = p.search.trim()
+    if query == p.found_for { return }
+    if query.is_empty() {
+        s.projects[s.active].found = []
+        s.projects[s.active].found_for = ""
+        return
+    }
+    let j = Job { kind: .Search, root: p.repo.root.clone(), scope: p.scope.clone(), oid: p.repo.oid.clone(),
+        refs: p.repo.refs.clone(), query, background: true }
     queue(mut s, move j)
 }
 
@@ -103,6 +150,7 @@ fn activate(mut s: State, i: u64) {
     s.panel = .None
     s.note = ""
     s.persist = true
+    s.pulls_wanted = s.projects[i].repo.root.clone()
     refresh(mut s)
 }
 
@@ -136,12 +184,13 @@ fn install_project(mut s: State, move repo: Snapshot) {
     s.persist = true
     s.panel = .None
     s.note = ""
+    s.pulls_wanted = root.clone()
     for i in 0..s.projects.len() {
         if s.projects[i].repo.root == root {
             s.active = i
             s.projects[i].repo = move repo
             s.projects[i].loaded = true
-            s.projects[i].filter = ""
+            s.projects[i].scope = Scope {}
             return
         }
     }
@@ -154,7 +203,19 @@ fn report(mut s: State, message: str) {
     s.panel = .Error
 }
 
+/// Pull requests load beside Git commands and never hold up the window.
+fn install_pulls(mut s: State, move result: Answer) {
+    s.pulls_loading = false
+    for i in 0..s.projects.len() {
+        if s.projects[i].repo.root != result.job.root { continue }
+        s.projects[i].pulls_note = result.problem.clone()
+        if move result.pulls is .Some(list) { s.projects[i].pulls = move list }
+        return
+    }
+}
+
 fn finish(mut s: State, move result: Answer) {
+    if result.job.kind == JobType.Pulls { install_pulls(mut s, move result); return }
     if result.job.ticket != s.ticket { return }
     s.running = ""
     s.refreshing = false
@@ -167,92 +228,111 @@ fn finish(mut s: State, move result: Answer) {
     if s.projects.is_empty() || job.root != s.projects[s.active].repo.root { return }
     let i = s.active
     if move result.snapshot is .Some(repo) {
-        s.projects[i].filter = repo.history_ref.clone()
+        s.projects[i].scope = repo.scope.clone()
         s.projects[i].repo = move repo
         s.projects[i].loaded = true
         s.projects[i].limit = job.limit
-        if job.want_preview && result.patch.is_none() { s.projects[i].patch = Patch {} }
+        let found = std.mem.replace(mut s.projects[i].found, [])
+        attach_labels(mut found, s.projects[i].repo.refs, s.projects[i].repo.branch, s.projects[i].scope.hide_remotes)
+        s.projects[i].found = move found
+    }
+    if job.kind == JobType.Search {
+        // Remember a failed search too, or it would run again straight away.
+        s.projects[i].found_for = job.query.clone()
+        let found = result.found ?? []
+        attach_labels(mut found, s.projects[i].repo.refs, s.projects[i].repo.branch, s.projects[i].scope.hide_remotes)
+        s.projects[i].found = move found
+    }
+    if move result.authors is .Some(names) { s.projects[i].authors = move names }
+    if move result.identity is .Some(who) {
+        s.identity = move who
+        if job.kind == JobType.SaveIdentity { s.panel = .None; s.note = "Saved settings" }
     }
     if move result.detail is .Some(info) { s.projects[i].detail = move info }
     if move result.patch is .Some(diff) {
-        if job.kind == JobType.HistoryPatch {
-            s.panel = .Patch
-        }
-        if s.projects[i].patch.file != diff.file { s.projects[i].diff_page = 0 }
+        s.panel = .Patch
+        s.projects[i].diff_page = 0
+        s.projects[i].opened = []
         s.projects[i].patch = move diff
     }
     if result.succeeded && job.action is .Some(a) {
-        if a.verb == Verb.Commit && s.projects[i].commit_message() == a.value {
-            s.projects[i].summary = ""
-            s.projects[i].description = ""
-        }
-        if a.verb == Verb.RemoveTree {
-            for k in 0..s.projects.len() {
-                if s.projects[k].repo.root == a.target {
-                    let _ = s.projects.try_remove(k)
-                    if k < s.active { s.active -= 1 }
-                    s.persist = true
-                    break
-                }
-            }
-        }
         s.note = result.notice.clone()
+        match a.verb {
+            .Fetch | .Push | .DeleteRemote | .OpenPull => s.pulls_wanted = job.root.clone()
+            _ => {}
+        }
     }
     if !result.problem.is_empty() {
         if job.background { s.note = "Automatic refresh failed. Refresh to retry." }
         else { report(mut s, result.problem) }
+        return
     }
+    follow(mut s)
 }
 
 fn edit(mut s: State, f: Field, move value: str) {
     match f {
-        .Name => {
-            if s.draft.verb == Verb.NewTree && !s.custom_tree_path && !s.projects.is_empty() {
-                let root = s.projects[s.active].repo.root
-                let base = std.path.parent(s.path) ?? root.clone()
-                let name = value.trim().replace("/", "-")
-                let suffix = if name.is_empty() { "worktree" } else { name.clone() }
-                s.path = std.path.join(base, "${filename(root)}-$suffix")
-            }
-            s.name = move value
-        }
-        .Path => { s.path = move value; s.custom_tree_path = true }
+        .Name => s.name = move value
+        .Body => s.body = move value
+        .Base => s.base = move value
         .Locate => s.location = move value
         .Filter => s.find_ref = move value
-        .Search | .Summary | .Description => {
-            if s.projects.is_empty() { return }
-            if f == Field.Search { s.projects[s.active].search = move value }
-            else if f == Field.Summary { s.projects[s.active].summary = move value }
-            else { s.projects[s.active].description = move value }
+        .UserName => s.identity.name = move value
+        .UserEmail => s.identity.email = move value
+        .Search => if !s.projects.is_empty() {
+            s.projects[s.active].search = move value
+            close_details(mut s)
+            if s.refreshing { discard(mut s) }
+            follow(mut s)
         }
     }
 }
 
+/// Different rows are about to load, and the open commit may not be among them.
+fn close_details(mut s: State) {
+    s.projects[s.active].detail = Detail {}
+}
+
+/// Drop a background command's answer, even if the worker has already started it.
+fn discard(mut s: State) {
+    s.ticket += 1
+    s.refreshing = false
+    s.running = ""
+    s.pending = .None
+}
+
 fn select_commit(mut s: State, oid: str) {
+    s.projects[s.active].compare = ""
+    show_commit(mut s, oid)
+}
+
+/// Compare the open commit with another one, from the older to the newer.
+fn compare_with(mut s: State, oid: str) {
     let p = s.projects[s.active]
-    let base = if p.compare == oid { "" } else { p.compare.clone() }
-    let job = Job { kind: .Detail, root: p.repo.root.clone(), oid: oid.clone(), base }
+    let open = p.detail.oid.clone()
+    if open.is_empty() || open == oid { select_commit(mut s, oid); return }
+    let newer = false
+    for c in (if p.searching() { p.found } else { p.repo.log }) {
+        if c.oid == oid { newer = true; break }
+        if c.oid == open { break }
+    }
+    s.projects[s.active].compare = if newer { open.clone() } else { oid.clone() }
+    show_commit(mut s, if newer { oid } else { open })
+}
+
+priv fn show_commit(mut s: State, oid: str) {
+    let p = s.projects[s.active]
+    let job = Job { kind: .Detail, root: p.repo.root.clone(), oid: oid.clone(), base: p.compare.clone() }
     s.panel = .None
-    s.projects[s.active].page = .History
     queue(mut s, move job)
 }
 
 fn step_commit(mut s: State, delta: i64) {
     let p = s.projects[s.active]
-    if p.page != Page.History || p.repo.log.is_empty() { return }
-    let search = std.text.lower(p.search.trim())
-    let next: i64 = if delta > 0 { -1 } else { p.repo.log.len().to_i64() }
-    for i in 0..p.repo.log.len() {
-        if p.repo.log[i].oid == p.detail.oid { next = i.to_i64(); break }
-    }
-    loop {
-        next += delta
-        if next < 0 || next >= p.repo.log.len().to_i64() { break }
-        let c = p.repo.log[next.to_u64()]
-        if matches(p.repo, c, search) {
-            let oid = c.oid.clone()
-            select_commit(mut s, oid)
-            return
-        }
-    }
+    let ids = if p.searching() { [c.oid.clone() for c in p.found] } else { [c.oid.clone() for c in p.repo.log] }
+    if ids.is_empty() { return }
+    let next: i64 = if delta > 0 { -1 } else { ids.len().to_i64() }
+    for i in 0..ids.len() { if ids[i] == p.detail.oid { next = i.to_i64(); break } }
+    next += delta
+    if next >= 0 && next < ids.len().to_i64() { select_commit(mut s, ids[next.to_u64()]) }
 }

@@ -1,15 +1,15 @@
 namespace dal_gitgraph
 
 fn dangerous(v: Verb) -> bool {
-    v == Verb.Delete || v == Verb.RemoveTree || v == Verb.AbortOp || v == Verb.Rebase
+    v == Verb.Delete || v == Verb.DeleteRemote || v == Verb.AbortOp || v == Verb.Rebase || v == Verb.Reset
 }
 
 fn describe(a: Action, r: Snapshot) -> str {
     let to = r.head()
-    let target = scope_label(a.target)
+    let target = if a.target.len() >= 40 && !a.target.contains("/") { short_id(a.target) } else { scope_label(a.target) }
+    let side = if a.merge { " This is a merge, so Git uses its changes against its first parent." } else { "" }
     let oid = short_id(a.target)
     match a.verb {
-        .Switch => "Switch this working tree from $to to $target. Git will stop if the switch would overwrite local edits."
         .Track => "Create a local branch that tracks $target and switch to it."
         .Create => if r.oid.is_empty() { "Choose a branch name for your first commit." }
             else { "Create a branch from $target and switch to it in this working tree." }
@@ -17,22 +17,26 @@ fn describe(a: Action, r: Snapshot) -> str {
         .Delete => "Delete local branch $target. Git will refuse to remove an unmerged branch. The remote branch stays in place."
         .Merge => "Merge $target into $to. Git may fast-forward or create a merge commit."
         .Rebase => "Replay commits from $to on top of $target. This rewrites local commit IDs. Coordinate with anyone sharing the branch."
-        .Pick => "Apply the changes from $oid as a new commit on $to."
-        .Revert => "Create a new commit on $to that reverses the changes in $oid."
+        .Pick => "Apply the changes from $oid as a new commit on $to.$side"
+        .Revert => "Create a new commit on $to that reverses the changes in $oid.$side"
         .Detach => "Check out $oid with a detached HEAD. Create a branch to keep any new commits you make here."
         .Tag => "Create a local tag at $oid."
-        .Stash => "Save tracked and untracked changes, including staged edits, and return this working tree to HEAD. Ignored files stay in place."
-        .ApplyStash => "Apply stash $oid to $to. The stash will remain in the list. Git may report conflicts."
-        .NewTree => "Create a separate working directory and a new branch from $target. This tab stays on $to."
-        .LinkTree => "Check out $target in a separate working directory. The current branch stays in this tab."
-        .RemoveTree => "Remove this linked directory and its worktree registration. Its branch will remain. Local changes or ignored files stop removal."
-        .LockTree => "Lock this linked worktree to prevent removal or pruning while it is unavailable."
-        .UnlockTree => "Allow this linked worktree to be removed or pruned again."
-        .Pull => "Fetch and fast-forward $to from $target. Diverging branches need a separate merge or rebase."
+        .Reset => "Point $to at $oid. Commits after it leave the branch. Choose what happens to their changes."
+        .Pull => "Fetch ${a.remote}/${a.head} and merge it into $to. Git may fast-forward or create a merge commit."
+        .DeleteRemote => "Delete ${a.head} from ${a.remote} for everyone who uses it. Any local branch with this name stays."
+        .OpenPull => if a.publish.is_empty() { "Ask to merge ${a.head} on GitHub." }
+            else { "Push ${a.head} to ${a.remote}, then ask to merge it on GitHub." }
         .Push => "Push local branch $to and set its upstream to the remote branch below. This will publish commits."
         .ContinueOp => "Continue the current $target with the resolved files you staged."
         .AbortOp => "Abort the current $target. Git will try to restore the pre-operation state. Your conflict resolutions may be lost."
         _ => a.verb.label()
+    }
+}
+
+priv fn form_field(mut v: ui.View<Msg>, title: str, hint: str, value: str, f: Field) {
+    v.col(if f == Field.Body { "body" } else { "name" }, ui.Box { gap: 6.0 }) { mut v =>
+        label(mut v, "label", title, SOFT, 12.5)
+        text_input(mut v, "input", hint, value, f)
     }
 }
 
@@ -41,71 +45,57 @@ fn form_panel(s: State, r: Snapshot, mut v: ui.View<Msg>) {
     let verb = a.verb
     let danger = dangerous(verb)
     let title = if verb == Verb.AbortOp || verb == Verb.ContinueOp { "${verb.label()} ${a.target}" } else { verb.label() }
-    let named = is_branch_input(verb) || verb == Verb.Push || verb == Verb.Tag
-    let path = verb == Verb.NewTree || verb == Verb.LinkTree
-    let disabled = (named && s.name.trim().is_empty()) || (path && s.path.trim().is_empty())
-    panel_title(mut v, title, if danger { "exclamationmark.triangle" } else { "arrow.triangle.branch" }, if danger { RED } else { ACCENT })
-    v.col("form", ui.Box { gap: 13.0, pad: ui.Insets.xy(20.0, 18.0) }) { mut v =>
+    let pull = verb == Verb.OpenPull
+    let disabled = (needs_name(verb) && s.name.trim().is_empty()) || (pull && s.base.trim().is_empty())
+    panel_title(mut v, title)
+    v.col("form", ui.Box { gap: 12.0, pad: ui.Insets.xy(18.0, 16.0) }) { mut v =>
         paragraph(mut v, "description", describe(a, r))
-        if verb == Verb.LockTree || verb == Verb.UnlockTree || verb == Verb.RemoveTree {
-            paragraph(mut v, "directory", a.target, GOLD, 12.0)
-        }
         if verb == Verb.Push {
-            caption(mut v, "remote", "REMOTE")
-            let h = std.num.min(94.0, r.remotes.len().to_f32() * 34.0)
-            v.scroll("remotes", ui.Box { h: .Fixed(h) }) { mut v =>
-                for i in 0..r.remotes.len() {
+            v.col("remotes", ui.Box { gap: 2.0 }) { mut v =>
+                label(mut v, "label", "Remote", SOFT, 12.5)
+                for i in 0..std.num.min(r.remotes.len(), 5u64) {
                     let remote = r.remotes[i]
-                    let active = remote == a.target
-                    menu_item(mut v, "remote-$i", remote, if active { "checkmark.circle.fill" } else { "circle" },
-                        .Remote(remote.clone()), if active { ACCENT } else { SOFT })
+                    choice(mut v, "remote-$i", remote, 440.0, remote == a.target, .Remote(remote.clone()))
                 }
             }
         }
-        if named || verb == Verb.Stash {
-            let hint = if verb == Verb.Stash { "Stash message (optional)" } else if verb == Verb.Tag { "Tag name" }
-                else if verb == Verb.Push { "Remote branch" } else { "Branch name" }
-            v.col("name", ui.Box { gap: 7.0 }) { mut v =>
-                v.row("name-label", ui.Box { align: .Center }) { mut v =>
-                    label(mut v, "label", hint, TEXT, 12.5, ui.FACE_MEDIUM)
-                    if verb == Verb.NewTree && r.has_free_branch() {
-                        v.space()
-                        button(mut v, "existing", "Use existing branch…", .Show(.TreeBranches), .Quiet, "", 24.0)
-                    }
-                }
-                text_input(mut v, "input", if verb == Verb.Tag { "v1.0.0" } else if verb == Verb.Stash { "Work in progress" }
-                    else { "feature/my-branch" }, s.name, .Name, 35.0)
+        if verb == Verb.Reset {
+            v.col("keep", ui.Box { gap: 2.0 }) { mut v =>
+                choice(mut v, "soft", "Soft: keep all changes, staged", 440.0, a.keep == Keep.Soft, .KeepChanges(.Soft))
+                choice(mut v, "mixed", "Mixed: keep all changes, unstaged", 440.0, a.keep == Keep.Mixed, .KeepChanges(.Mixed))
+                choice(mut v, "hard", "Hard: discard all changes, including uncommitted ones", 440.0, a.keep == Keep.Hard, .KeepChanges(.Hard))
             }
         }
-        if path {
-            v.col("location", ui.Box { gap: 7.0 }) { mut v =>
-                label(mut v, "label", "Worktree folder", TEXT, 12.5, ui.FACE_MEDIUM)
-                v.row("path", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                    text_input(mut v, "input", "Absolute path", s.path, .Path, 35.0)
-                    glyph_button(mut v, "choose", "folder", "▱", .ChooseParent)
-                }
-                if v.measure_text(s.path, ui.Font.sized(13.0, ui.FACE_REGULAR)) > 375.0 {
-                    label(mut v, "preview", path_label(mut v, s.path, 426.0), SOFT, 11.5)
-                }
-                label(mut v, "help", "Enter a new path or pick a parent folder.", MUTED, 11.5)
+        if needs_name(verb) {
+            let (heading, hint) = match verb {
+                .Tag => ("Tag name", "v1.0.0")
+                .Push => ("Remote branch", "feature/my-branch")
+                .OpenPull => ("Title", "What changes?")
+                _ => ("Branch name", "feature/my-branch")
             }
+            form_field(mut v, heading, hint, s.name, .Name)
         }
-        hline(mut v, "buttons-rule")
-        v.row("actions", ui.Box { align: .Center, gap: 9.0 }) { mut v =>
-            bounded(mut v, "project", filename(r.root), 166.0, MUTED, 12.0)
+        if pull {
+            v.col("destination", ui.Box { gap: 6.0 }) { mut v =>
+                label(mut v, "label", "Destination branch", SOFT, 12.5)
+                destination_field(mut v, r, s.base, 440.0)
+            }
+            form_field(mut v, "Description (optional)", "Why, and anything a reviewer should know", s.body, .Body)
+        }
+        v.row("actions", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
             v.space()
-            button(mut v, "cancel", "Cancel", .Escape, .Quiet)
-            button(mut v, "submit", title, .Submit, if disabled { .Dim } else if danger { .Danger } else { .Bright }, "", 33.0)
+            button(mut v, "cancel", "Cancel", .Escape, .Plain)
+            button(mut v, "submit", title, .Submit, if disabled { .Dim } else if danger { .Danger } else { .Bright })
         }
     }
 }
 
 fn help_panel(mut v: ui.View<Msg>) {
-    panel_title(mut v, "Keyboard shortcuts", "keyboard")
-    let keys = ["⌘ O", "⌘ T", "⌘ W", "⇧ ⌘ [   /   ]", "⌘ 1   2   3", "⌘ B", "⌘ N", "⌘ F", "↑   ↓", "⌘ R", "⌘ Return", "Esc"]
+    panel_title(mut v, "Keyboard shortcuts")
+    let keys = ["⌘ O", "⌘ T", "⌘ W", "⇧ ⌘ [   /   ]", "⌘ N", "⌘ F", "↑   ↓", "⌘ R", "⌘ ,", "⌘ Return", "Esc"]
     let meanings = ["Open a repository", "Projects and recent folders", "Close this tab", "Previous or next project",
-        "History, changes, worktrees", "Find a branch or tag", "Create a branch", "Search loaded commits", "Inspect the previous or next commit",
-        "Refresh the current project", "Commit staged files or confirm a dialog", "Dismiss or clear selection"]
+        "Create a branch", "Search every commit", "Open the previous or next commit",
+        "Refresh the current project", "Settings", "Confirm a dialog", "Dismiss or clear selection"]
     v.col("shortcuts", ui.Box { pad: ui.Insets.all(18.0), gap: 4.0 }) { mut v =>
         for i in 0..keys.len() {
             v.row_ix(i, ui.Box { h: .Fixed(27.0), align: .Center }) { mut v =>
@@ -114,14 +104,14 @@ fn help_panel(mut v: ui.View<Msg>) {
                 let key = if !(std.os.target() is .MacOs) {
                     keys[i].replace("⌘", "Ctrl").replace("⇧", "Shift").replace("Return", "Enter")
                 } else { keys[i].clone() }
-                label(mut v, "key", key, ACCENT, 12.5, ui.FACE_MEDIUM)
+                label(mut v, "key", key, TEXT, 12.5, ui.FACE_MEDIUM)
             }
         }
     }
 }
 
 fn error_panel(s: State, mut v: ui.View<Msg>) {
-    panel_title(mut v, "Git needs attention", "exclamationmark.triangle", GOLD)
+    panel_title(mut v, "Git needs attention", GOLD)
     v.col("content", ui.Box { pad: ui.Insets.all(18.0), gap: 14.0 }) { mut v =>
         let st = v.style(ui.Style { bg: .Some(color(BAR)), radius: 6.0 })
         v.scroll("message", ui.Box { h: .Fixed(146.0), pad: ui.Insets.all(12.0), style: st }) { mut v =>
@@ -138,11 +128,12 @@ fn error_panel(s: State, mut v: ui.View<Msg>) {
 
 fn dialogs(s: State, mut v: ui.View<Msg>) {
     if s.panel == Panel.None { return }
+    if s.panel.floats() { if !s.projects.is_empty() { popover(s, mut v) }; return }
     let big = s.panel == Panel.Patch
-    let width: f32 = if big { std.num.min(1120.0, v.width() - 78.0) } else { 478.0 }
-    let height: ui.Sizing = if big { .Fixed(v.height() - 84.0) } else { .Hug }
-    let shade = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(tint(0x060910, 0.68)) })
-    let card = v.style(ui.Style { radius: 14.0, bg: .Some(color(RAISED)), border_w: 1.0, border: .Some(color(OUTLINE)),
+    let width: f32 = if big { std.num.min(1500.0, v.width() - 60.0) } else { 478.0 }
+    let height: ui.Sizing = if big { .Fixed(v.height() - 60.0) } else { .Hug }
+    let shade = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(tint(0x000000, 0.6)) })
+    let card = v.style(ui.Style { radius: 6.0, bg: .Some(color(RAISED)), border_w: 1.0, border: .Some(color(OUTLINE)),
         clip_children: true, shadow_blur: 30.0, shadow_alpha: 0.32, shadow_dy: 10.0 })
     v.col("modal", ui.Box { h: .Fill, align: .Center, justify: .Center, style: shade }) { mut v =>
         v.col("sheet", ui.Box { w: .Fixed(width), h: height, max_h: v.height() - 34.0, style: card }) { mut v =>
@@ -155,17 +146,9 @@ fn dialogs(s: State, mut v: ui.View<Msg>) {
                 _ => if !s.projects.is_empty() {
                     let p = s.projects[s.active]
                     match s.panel {
-                        .Repository => repository_panel(p, mut v)
-                        .Tree => tree_panel(s, p, mut v)
-                        .Branch => branch_panel(s, p, mut v)
-                        .Branches | .TreeBranches => branches_panel(s, p, mut v)
-                        .Commit => commit_panel(s, p, mut v)
-                        .Stashes => stashes_panel(p, mut v)
+                        .Settings => settings_panel(s, p, mut v)
                         .Form => form_panel(s, p.repo, mut v)
-                        .Patch => {
-                            panel_title(mut v, "Changes in ${short_id(p.detail.oid)}", "doc.text")
-                            diff_view(p, width - 2.0, mut v)
-                        }
+                        .Patch => diff_view(p, DiffLook { split: s.split_diff, wrap: !s.no_wrap, whole: s.whole_files, width: width - 2.0 }, mut v)
                         _ => {}
                     }
                 }

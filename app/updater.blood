@@ -1,0 +1,116 @@
+namespace dal_gitgraph
+
+@derive(Copy, Eq)
+enum Stage { Idle, Checking, Offered, Fetching, Ready, Installing }
+
+/// What the window knows about updates. The worker does the slow parts one at a time.
+struct Updater {
+    place: Place = Place {}
+    feed: str = ""
+    stage: Stage = .Idle
+    offer: Offer = Offer {}
+    done: u64 = 0
+    problem: str = ""
+    /// The user pressed the button, so tell them how it went.
+    asked: bool = false
+    checked: bool = false
+    /// Only look for updates when asked.
+    manual: bool = false
+    order: Option<Order> = .None
+    presses: bool = false
+}
+
+fn Updater.moving(u: Updater) -> bool {
+    u.stage == Stage.Checking || u.stage == Stage.Fetching || u.stage == Stage.Installing
+}
+
+fn Updater.checks_itself(u: Updater) -> bool { !u.manual && !u.place.target.is_empty() }
+
+/// Checking stays silent. Anything the user can act on, or is waiting for, does not.
+fn Updater.has_news(u: Updater) -> bool { u.stage != Stage.Idle && u.stage != Stage.Checking }
+
+fn Updater.percent(u: Updater) -> u64 {
+    if u.offer.size == 0 { return 0 }
+    std.num.min(99u64, u.done * 100 / u.offer.size)
+}
+
+/// The next click, when there is one.
+fn Updater.action(u: Updater) -> Option<str> {
+    match u.stage {
+        .Offered => .Some(if u.problem.is_empty() { "Update to ${u.offer.version}" } else { "Retry update" })
+        .Ready => .Some(if u.problem.is_empty() { "Restart to update" } else { "Retry install" })
+        .Idle | .Checking | .Fetching | .Installing => .None
+    }
+}
+
+fn Updater.status(u: Updater) -> str {
+    if u.place.target.is_empty() { return u.place.reason.clone() }
+    if !u.problem.is_empty() { return u.problem.clone() }
+    match u.stage {
+        .Idle => if u.checked { "You have the latest version." } else { "Updates come from the project's GitHub releases." }
+        .Checking => "Checking for updates…"
+        .Offered => "Version ${u.offer.version} is available."
+        .Fetching => "Downloading version ${u.offer.version} (${u.percent()}%)…"
+        .Ready => "Version ${u.offer.version} is ready. Your open repositories come back after the restart."
+        .Installing => "Installing version ${u.offer.version}…"
+    }
+}
+
+priv fn begin(mut u: Updater, step: Step) {
+    u.problem = ""
+    u.stage = match step { .Check => .Checking, .Fetch => .Fetching, .Install => .Installing }
+    u.order = .Some(Order { step, offer: u.offer.clone(), place: u.place.clone(), feed: u.feed.clone() })
+}
+
+/// An update that was already offered stays until the user takes it.
+fn check_now(mut u: Updater, asked: bool) {
+    if u.place.target.is_empty() || (u.stage != Stage.Idle && u.stage != Stage.Offered) { return }
+    u.asked = asked
+    begin(mut u, .Check)
+}
+
+fn next_update_step(mut s: State) {
+    if s.updater.stage == Stage.Offered { s.updater.done = 0; begin(mut s.updater, .Fetch); return }
+    if s.updater.stage != Stage.Ready { return }
+    // Restarting would cut off a commit, push or merge halfway.
+    if s.busy() && !s.refreshing { s.note = "Wait for Git to finish, then restart."; return }
+    begin(mut s.updater, .Install)
+}
+
+fn hear(mut s: State, move news: News) {
+    s.updater.problem = news.problem.clone()
+    let failed = !news.problem.is_empty()
+    match news.step {
+        .Check => {
+            s.updater.checked = true
+            if move news.offer is .Some(offer) { s.updater.offer = move offer; s.updater.stage = .Offered }
+            // A failed check forgets nothing: an earlier offer is still good.
+            else if failed && !s.updater.offer.version.is_empty() { s.updater.stage = .Offered; s.updater.problem = "" }
+            else { s.updater.stage = .Idle }
+            // Being offline is not worth a message unless the user asked.
+            if failed && !s.updater.asked { s.updater.problem = "" }
+        }
+        .Fetch => {
+            s.updater.stage = if failed { .Offered } else { .Ready }
+            if !failed { s.note = "Version ${s.updater.offer.version} is ready to install" }
+        }
+        .Install => {
+            s.updater.stage = if failed { .Ready } else { .Installing }
+            if !failed { s.quit = true }
+        }
+    }
+    if failed && news.step != Step.Check && s.panel == Panel.None { report(mut s, news.problem) }
+}
+
+/// The button beside the tabs. Returns the width it takes.
+fn update_pill(s: State, mut v: ui.View<Msg>) -> f32 {
+    let u = s.updater
+    if !u.has_news() { return 0.0 }
+    if u.action() is .Some(title) {
+        button(mut v, "update", title, .NextUpdateStep, if u.problem.is_empty() { .Bright } else { .Plain }, "arrow.down.circle", 24.0)
+        return 150.0
+    }
+    let text = if u.stage == Stage.Installing { "Installing update…" } else { "Downloading ${u.percent()}%" }
+    label(mut v, "update", text, MUTED, 12.0)
+    130.0
+}

@@ -37,18 +37,16 @@ render() {
 }
 render welcome --width 1100 --height 700
 render history --repo "$repo/../Waypoint QA" --repo "$repo/../Guide" --repo "$repo"
-render inspector --repo "$repo" --commit 2
-render changes --repo "$repo" --changes
-render trees --repo "$repo" --worktrees --width 940 --height 590
-render branch --repo "$repo" --panel branch --width 940 --height 590
-render branches --repo "$repo" --panel branches --width 940 --height 590
-render menu --repo "$repo" --panel repository --width 940 --height 590
-render search --repo "$repo" --panel search --width 940 --height 590
-render tree-menu --repo "$repo" --worktrees --panel tree --width 940 --height 590
-render add-tree --repo "$repo" --panel worktree
+render details --repo "$repo" --commit 2
+render search --repo "$repo" --search offline --width 940 --height 590
+for panel in branch remote commit columns branches authors settings pull reset offered downloading ready; do
+    render "$panel" --repo "$repo" --panel "$panel" --width 940 --height 590
+done
+render patch --repo "$repo" --commit 1 --panel patch
+render split --repo "$repo" --commit 1 --panel split
 render projects --repo "$repo/../Guide" --repo "$repo" --panel projects
 render help --repo "$repo" --panel help
-render minimum --repo "$repo/../Waypoint QA" --repo "$repo/../Guide" --repo "$repo" --width 940 --height 590 --changes
+render minimum --repo "$repo/../Waypoint QA" --repo "$repo/../Guide" --repo "$repo" --commit 1 --width 940 --height 590
 if command -v timeout >/dev/null; then
     timeout 25 "$exe" --smoke-window --repo "$repo" --width 940 --height 590
 else

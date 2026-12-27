@@ -1,0 +1,90 @@
+namespace dal_gitgraph
+
+@derive(Copy, Eq)
+struct Ink { from: u64, to: u64, rgb: u32 }
+
+@derive(Copy, Eq)
+enum Syntax { Plain, Prose, Slashes, Hashes, Dashes, Data }
+
+const INK_TEXT: u32 = 0xe5a98a
+const INK_CODE: u32 = 0x7fdca4
+const INK_WORD: u32 = 0x86bdf5
+const INK_NOTE: u32 = 0xb0cfa6
+
+fn syntax_of(path: str) -> Syntax {
+    let name = filename(path)
+    let ext = name.split(".")
+    match ext[ext.len() - 1] {
+        "md" | "mdx" | "markdown" => .Prose
+        "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "blood" | "rs" | "go" | "swift" | "c" | "h" | "m" | "cc" | "cpp" | "java" |
+            "kt" | "cs" | "css" | "scss" | "php" | "dart" | "zig" => .Slashes
+        "py" | "sh" | "zsh" | "bash" | "rb" | "yml" | "yaml" | "toml" | "tf" | "Dockerfile" | "Makefile" => .Hashes
+        "sql" | "lua" => .Dashes
+        "json" | "jsonc" | "html" | "xml" | "vue" | "svelte" => .Data
+        _ => .Plain
+    }
+}
+
+priv fn keyword(word: str) -> bool {
+    match word {
+        "as" | "async" | "await" | "break" | "case" | "catch" | "class" | "const" | "continue" | "def" | "default" | "defer" |
+        "do" | "elif" | "else" | "enum" | "export" | "extends" | "false" | "fails" | "final" | "finally" | "fn" | "for" | "from" |
+        "func" | "function" | "if" | "implements" | "import" | "in" | "interface" | "let" | "match" | "mut" | "namespace" |
+        "needs" | "new" | "nil" | "None" | "null" | "of" | "package" | "private" | "pub" | "public" | "readonly" | "return" |
+        "satisfies" | "self" | "static" | "struct" | "super" | "switch" | "this" | "throw" | "true" | "True" | "False" | "try" |
+        "type" | "typeof" | "undefined" | "use" | "var" | "void" | "while" | "with" | "yield" => true
+        _ => false
+    }
+}
+
+priv fn query_word(word: str) -> bool {
+    match std.text.lower(word) {
+        "add" | "all" | "alter" | "and" | "as" | "begin" | "by" | "cascade" | "check" | "column" | "commit" | "constraint" |
+        "create" | "default" | "delete" | "drop" | "end" | "exists" | "foreign" | "from" | "function" | "grant" | "group" |
+        "if" | "in" | "index" | "insert" | "into" | "is" | "join" | "key" | "not" | "null" | "on" | "or" | "order" | "policy" |
+        "primary" | "references" | "replace" | "returns" | "revoke" | "select" | "set" | "table" | "then" | "to" | "trigger" |
+        "union" | "unique" | "update" | "using" | "values" | "view" | "when" | "where" | "with" => true
+        _ => false
+    }
+}
+
+/// Colours for one line on its own. Text or a comment that spans lines isn't followed,
+/// so an unfinished quote gets no colour rather than a wrong one.
+fn line_inks(text: str, syntax: Syntax) -> Vec<Ink> {
+    let list: Vec<Ink> = []
+    if syntax == Syntax.Plain { return list }
+    let lead = text.trim()
+    if syntax == Syntax.Prose && lead.starts_with("#") { return [Ink { from: 0, to: text.len(), rgb: INK_WORD }] }
+    if syntax == Syntax.Slashes && (lead.starts_with("/*") || lead.starts_with("* ") || lead == "*/" || lead == "*") {
+        return [Ink { from: 0, to: text.len(), rgb: INK_NOTE }]
+    }
+    let parts = pieces(text)
+    let i: u64 = 0
+    while i < parts.len() {
+        let p = parts[i]
+        let word = text[p.from..p.to]
+        let next = if i + 1 < parts.len() { text[parts[i + 1].from..parts[i + 1].to].clone() } else { "" }
+        let note = (syntax == Syntax.Slashes && word == "/" && next == "/" && (i == 0 || !text[0..p.from].ends_with(":")))
+            || (syntax == Syntax.Hashes && word == "#" && (i == 0 || text[0..p.from].ends_with(" ")))
+            || (syntax == Syntax.Dashes && word == "-" && next == "-")
+        if note { list.push(Ink { from: p.from, to: text.len(), rgb: INK_NOTE }); break }
+        let quote = word == "`" || (syntax != Syntax.Prose && (word == "\"" || word == "'"))
+        if quote {
+            let j = i + 1
+            while j < parts.len() && text[parts[j].from..parts[j].to] != word {
+                if text[parts[j].from..parts[j].to] == "\\" { j += 1 }
+                j += 1
+            }
+            if j < parts.len() {
+                list.push(Ink { from: p.from, to: parts[j].to, rgb: if syntax == Syntax.Prose { INK_CODE } else { INK_TEXT } })
+                i = j + 1
+                continue
+            }
+        } else if (syntax == Syntax.Dashes && query_word(word))
+            || ((syntax == Syntax.Slashes || syntax == Syntax.Hashes) && keyword(word)) {
+            list.push(Ink { from: p.from, to: p.to, rgb: INK_WORD })
+        }
+        i += 1
+    }
+    list
+}

@@ -1,20 +1,22 @@
 namespace dal_gitgraph
 
 @derive(Copy, Eq)
-enum JobType { Open, Refresh, Change, Detail, Patch, HistoryPatch }
+enum JobType { Open, Refresh, Change, Detail, Patch, Search, Authors, Pulls, Identity, SaveIdentity }
 
 /// A job is self-contained. It never borrows the window, project or a live selection.
 struct Job {
     ticket: u64 = 0
     kind: JobType
     root: str
-    filter: str = ""
-    limit: u64 = 180
+    scope: Scope = Scope {}
+    query: str = ""
+    refs: Vec<Ref> = []
+    limit: u64 = PAGE
+    identity: Identity = Identity {}
     action: Option<Action> = .None
     file: Change = Change {}
     oid: str = ""
     base: str = ""
-    want_preview: bool = false
     background: bool = false
 }
 
@@ -23,16 +25,14 @@ struct Answer {
     snapshot: Option<Snapshot> = .None
     detail: Option<Detail> = .None
     patch: Option<Patch> = .None
+    found: Option<Vec<Commit>> = .None
+    authors: Option<Vec<Author>> = .None
+    pulls: Option<Vec<Pull>> = .None
+    identity: Option<Identity> = .None
+    url: str = ""
     problem: str = ""
     notice: str = ""
     succeeded: bool = false
-}
-
-fn selected_change(r: Snapshot, selected: Change) -> Change {
-    for f in r.changes { if f.path == selected.path && f.side == selected.side { return f.clone() } }
-    for f in r.changes { if f.path == selected.path { return f.clone() } }
-    for f in r.changes { if f.side == Side.Work { return f.clone() } }
-    r.changes.get_cloned(0) ?? Change {}
 }
 
 fn watch_selection(g: Git, mut result: Answer) needs { std.sys.Process, std.sys.Fs } fails { Problem } {
@@ -41,31 +41,27 @@ fn watch_selection(g: Git, mut result: Answer) needs { std.sys.Process, std.sys.
         result.detail = .Some(inspect(g, j.root, j.oid, j.base)?)
         return
     }
-    if j.kind == JobType.Patch || j.kind == JobType.HistoryPatch {
-        result.patch = .Some(preview(g, j.root, j.file, j.oid, j.base)?)
+    if j.kind == JobType.Patch { result.patch = .Some(preview(g, j.root, j.file, j.oid, j.base)?); return }
+    if j.kind == JobType.Search { result.found = .Some(find_commits(g, j)?); return }
+    if j.kind == JobType.Authors { result.authors = .Some(read_authors(g, j.root)?); return }
+    if j.kind == JobType.Pulls { result.pulls = .Some(read_pulls(g, j.root)?); return }
+    if j.kind == JobType.SaveIdentity { save_identity(g, j.root, j.identity)? }
+    if j.kind == JobType.Identity || j.kind == JobType.SaveIdentity {
+        result.identity = .Some(read_identity(g, j.root))
         return
     }
     if j.action is .Some(cmd) {
         // Even on failure a merge or pick can have changed the index. Always refresh.
         try {
-            let _ = perform(g, j.root, cmd)?
+            let out = perform(g, j.root, cmd)?
+            if cmd.verb == Verb.OpenPull { result.url = out }
             result.succeeded = true
             result.notice = success_message(cmd)
         } catch { Problem { message } => result.problem = move message }
     }
-    let r = read_repo(g, j.root, j.filter, j.limit)?
+    let r = read_repo(g, j.root, j.scope, j.limit)?
     if j.kind != JobType.Open && j.root != r.root {
         fail Problem { message: "This folder belongs to a different working tree now. Reopen the repository." }
-    }
-    if j.want_preview {
-        let file = selected_change(r, j.file)
-        if !file.path.is_empty() {
-            try {
-                result.patch = .Some(preview(g, r.root, file)?)
-            } catch { Problem { message } => {
-                result.patch = .Some(parse_patch(file, "Preview unavailable\n$message"))
-            } }
-        }
     }
     result.snapshot = .Some(move r)
 }

@@ -2,6 +2,8 @@
 !app/
 !app/*.blood
 !app/package.lock
+!app/native/
+!app/native/*
 !scripts/
 !scripts/blood
 !scripts/*.sh

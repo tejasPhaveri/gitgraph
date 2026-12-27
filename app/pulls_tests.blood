@@ -1,0 +1,54 @@
+namespace dal_gitgraph
+
+test "a branch shows its open pull request before a finished one and ignores forks" {
+    let raw = "[{\"number\":4,\"state\":\"OPEN\",\"isDraft\":true,\"headRefName\":\"a\",\"baseRefName\":\"qa\",\"extra\":1},{\"number\":9,\"state\":\"MERGED\",\"headRefName\":\"a\"},{\"number\":3,\"state\":\"CLOSED\",\"headRefName\":\"b\"},{\"number\":7,\"state\":\"MERGED\",\"headRefName\":\"b\"},{\"number\":8,\"state\":\"OPEN\",\"headRefName\":\"c\",\"isCrossRepository\":true}]"
+    let pulls = std.json.decode<Vec<Pull>>(raw) catch { _ => { assert false; return } }
+    let .Some(a) = pull_for(pulls, "a") else { assert false; return }
+    let .Some(b) = pull_for(pulls, "b") else { assert false; return }
+    assert a.number == 4 && a.status() == "Draft" && b.number == 7 && b.status() == "Merged"
+    assert pull_for(pulls, "c").is_none() && pull_for(pulls, "main").is_none()
+}
+
+test "remote addresses name a hosted repository and local paths don't" {
+    for url in ["git@github.com:team/app.git", "https://github.com/team/app", "ssh://git@github.com:22/team/app.git", "https://token@github.com/team/app.git\n"] {
+        assert hosted_repo(url) == "github.com/team/app"
+    }
+    for url in ["/srv/app.git", "../app", "file:///srv/team/app", "C:/team/app", ""] { assert hosted_repo(url).is_empty() }
+}
+
+test "remote branch names split after the longest remote" {
+    let remotes: Vec<str> = ["origin", "team", "team/fork"]
+    assert split_remote(remotes, "origin/feature/x").after == "feature/x"
+    let pair = split_remote(remotes, "team/fork/fix")
+    assert pair.before == "team/fork" && pair.after == "fix"
+    assert split_remote(remotes, "elsewhere/x").before.is_empty()
+    let r = Snapshot { remotes }
+    assert r.head_name(Ref { name: "local", full: "refs/heads/local", oid: "", kind: .Local, upstream: "origin/other" }) == "other"
+}
+
+test "the file tree joins lone folders and keeps shared ones apart" {
+    let files: Vec<Change> = [Change { path: p.clone() } for p in ["app/a.txt", "app/deep/only/b.txt", "app/deep/only/c.txt", "docs/x/y.md", "readme"]]
+    let rows = file_tree(files)
+    let text = ""
+    for l in rows { text.push("${l.depth}:${l.name} ") }
+    assert text == "0:app 1:a.txt 1:deep/only 2:b.txt 2:c.txt 0:docs/x 1:y.md 0:readme "
+    assert rows[7].file == .Some(4) && rows[0].file.is_none()
+}
+
+test "a pull request needs a hosted remote and a different destination" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-pull")?
+        defer tmp.close_quiet()
+        let g = git_host()
+        let root = slashes(tmp.path())
+        test_repo(g, root)?
+        let _ = execute(g, root, ["commit", "--allow-empty", "-m", "Root"])?
+        assert read_pulls(g, root)?.is_empty()
+        let a = action(status(g, root)?, .OpenPull, "main")
+        a.head = "main"
+        a.value = "Title"
+        assert (try perform(g, root, a)).is_err()
+        a.target = "release"
+        assert (try perform(g, root, a)).is_err()
+    }
+}

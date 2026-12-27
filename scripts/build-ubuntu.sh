@@ -4,7 +4,7 @@ set -eu
 root=$(CDPATH='' cd "$(dirname "$0")/.." && pwd -P)
 cd "$root"
 arch=$(dpkg --print-architecture)
-version=$(awk -F'"' '/^[[:space:]]*version:/ { print $2; exit }' app/package.blood)
+version=$(./scripts/version.sh)
 dpkg --validate-version "$version"
 case "$arch" in
     amd64) renderer_hash=be0d8270dd9d78e1039eeb413ee21be8a89776a752e56d6b0f57eefbbc2d749c ;;
@@ -61,10 +61,11 @@ Architecture: $arch
 Maintainer: Tejas Haveri <206373931+tejasPhaveri@users.noreply.github.com>
 Installed-Size: $size
 Depends: git (>= 2.39), ca-certificates, libc6 (>= 2.39), libgcc-s1, libwayland-client0, libxcb1, libxcb-randr0, libxkbcommon0, libfontconfig1, libfreetype6, libharfbuzz0b, fonts-dejavu-core, libvulkan1, mesa-vulkan-drivers, xdg-utils, zenity
+Recommends: gh, pkexec
 Homepage: https://github.com/DevAccel-Labs/DAL-gitgraph
 Description: Desktop Git client with graphical history
- Inspect branch history, manage linked worktrees, review diffs and stage
- files or individual hunks using the system Git executable.
+ Inspect branch history, search every commit, review diffs, manage branches
+ and open GitHub pull requests using the system Git executable.
 END
 deb="dal-gitgraph_${version}_${arch}.deb"
 dpkg-deb --root-owner-group -Zxz -z5 --build "$pkg" "$stage/$deb"

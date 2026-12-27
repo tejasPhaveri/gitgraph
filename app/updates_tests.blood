@@ -1,0 +1,124 @@
+namespace dal_gitgraph
+
+const TEST_SEED: str = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
+
+fn signed(raw: str) -> (str, str) fails { std.Malformed } {
+    let seed: [u8; 32] = [0u8; 32]
+    let _ = std.enc.hex_decode(TEST_SEED, mut seed)?
+    let sig = std.crypto.ed25519_sign_bytes(seed, std.bytes.of_str(raw).view_of())
+    (std.enc.hex_str(sig[0..64]), std.enc.hex_32(std.crypto.ed25519_public(seed)))
+}
+
+fn sample_manifest(version: str) -> str {
+    let sha = "ab".repeat(32)
+    "{\"app\":\"DAL-gitgraph\",\"version\":\"$version\",\"files\":[{\"system\":\"macos-arm64\",\"name\":\"app.zip\",\"size\":7,\"sha256\":\"$sha\"}]}"
+}
+
+test "only a newer plain version counts as an update" {
+    assert newer("0.3.1", "0.3.0") && newer("0.10.0", "0.9.9") && newer("1.0.0", "0.99.99")
+    assert !newer("0.3.0", "0.3.0") && !newer("0.2.9", "0.3.0")
+    for text in ["", "1.2", "v1.2.3", "1.2.3-beta", "01.2.3", "1.2.3.4", "9.9.x"] { assert !newer(text, "0.0.1") }
+    assert read_version(APP_VERSION).is_some()
+}
+
+test "an altered, unsigned or mislabelled manifest is refused" {
+    let raw = sample_manifest("9.0.0")
+    let (sig, key) = signed(raw)?
+    assert read_manifest(raw, "$sig\n", "v9.0.0", Trust { key: key.clone() })?.version == "9.0.0"
+    assert (try read_manifest(raw.replace("app.zip", "bad.zip"), sig, "v9.0.0", Trust { key: key.clone() })).is_err()
+    assert (try read_manifest(raw, "", "v9.0.0", Trust { key: key.clone() })).is_err()
+    assert (try read_manifest(raw, sig[0..126].clone(), "v9.0.0", Trust { key: key.clone() })).is_err()
+    // A correctly signed manifest from an old release cannot stand in for a new one.
+    assert (try read_manifest(raw, sig, "v9.0.1", Trust { key: key.clone() })).is_err()
+    // The app trusts its own key, not whichever key signed the file.
+    assert (try read_manifest(raw, sig, "v9.0.0")).is_err()
+    let other = raw.replace("DAL-gitgraph", "Other")
+    assert (try read_manifest(other, signed(other)?.0, "v9.0.0", Trust { key: key.clone() })).is_err()
+}
+
+test "an offer matches this computer and never goes back a version" {
+    let m = std.json.decode<Manifest>(sample_manifest("9.0.0"))?
+    let r = Release { tag: "v9.0.0", files: [Attachment { id: 5, name: "app.zip" }] }
+    let .Some(offer) = choose(m, r, "macos-arm64", "0.3.0")? else { assert false; return }
+    assert offer.id == 5 && offer.size == 7 && offer.version == "9.0.0"
+    assert choose(m, r, "macos-arm64", "9.0.0")?.is_none()
+    assert choose(m, r, "macos-arm64", "10.0.0")?.is_none()
+    assert (try choose(m, r, "windows-x64", "0.3.0")).is_err()
+    assert (try choose(m, Release { tag: "v9.0.0" }, "macos-arm64", "0.3.0")).is_err()
+    m.files[0].name = "../app.zip"
+    assert (try choose(m, r, "macos-arm64", "0.3.0")).is_err()
+}
+
+test "a download must match its size and checksum" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-update")?
+        defer tmp.close_quiet()
+        let file = std.path.join(slashes(tmp.path()), "package")
+        std.sys.write_text(file, "hello\n")?
+        let good = Offer { size: 6, sha256: "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03" }
+        assert is_package(file, good)
+        assert !is_package(file, Offer { size: 7, sha256: good.sha256.clone() })
+        std.sys.write_text(file, "hellO\n")?
+        assert !is_package(file, good)
+        assert !is_package(std.path.join(slashes(tmp.path()), "missing"), good)
+    }
+}
+
+test "only an installed Mac app replaces itself" {
+    assert mac_target("/Applications/DAL-gitgraph.app/Contents/MacOS/DAL-gitgraph").target == "/Applications/DAL-gitgraph.app"
+    for exe in ["/x/DAL-gitgraph Dev.app/Contents/MacOS/DAL-gitgraph", "/x/.build/dal_gitgraph",
+            "/private/var/folders/a/AppTranslocation/B/d/DAL-gitgraph.app/Contents/MacOS/DAL-gitgraph",
+            "/Volumes/DAL-gitgraph/DAL-gitgraph.app/Contents/MacOS/DAL-gitgraph"] {
+        let place = mac_target(exe)
+        assert place.target.is_empty() && !place.reason.is_empty()
+    }
+}
+
+test "the update button walks from offer to restart and recovers from failures" {
+    let s = State { updater: Updater { place: Place { target: "/Applications/DAL-gitgraph.app", folder: "/tmp/none" } } }
+    // A quiet check that fails says nothing.
+    tell(mut s, .CheckUpdate(false))
+    assert s.updater.stage == Stage.Checking && s.updater.order.is_some() && !s.updater.has_news()
+    hear(mut s, News { step: .Check, problem: "offline" })
+    assert s.updater.stage == Stage.Idle && s.updater.problem.is_empty()
+    tell(mut s, .CheckUpdate(true))
+    hear(mut s, News { step: .Check, problem: "offline" })
+    assert s.updater.status() == "offline"
+    tell(mut s, .CheckUpdate(false))
+    hear(mut s, News { step: .Check, offer: .Some(Offer { version: "9.0.0", size: 200 }) })
+    assert s.updater.action() == .Some("Update to 9.0.0")
+    tell(mut s, .NextUpdateStep)
+    assert s.updater.stage == Stage.Fetching
+    s.updater.done = 100
+    assert s.updater.percent() == 50
+    // A check cannot interrupt a download, nor can a second click.
+    tell(mut s, .CheckUpdate(true))
+    tell(mut s, .NextUpdateStep)
+    assert s.updater.stage == Stage.Fetching
+    hear(mut s, News { step: .Fetch, problem: "stopped" })
+    assert s.updater.action() == .Some("Retry update") && s.panel == Panel.Error
+    s.panel = .None
+    tell(mut s, .NextUpdateStep)
+    hear(mut s, News { step: .Fetch })
+    assert s.updater.action() == .Some("Restart to update")
+    // Never restart in the middle of a Git command.
+    s.running = "Push…"
+    tell(mut s, .NextUpdateStep)
+    assert s.updater.stage == Stage.Ready && !s.quit
+    s.running = ""
+    tell(mut s, .NextUpdateStep)
+    assert s.updater.stage == Stage.Installing
+    hear(mut s, News { step: .Install, problem: "refused" })
+    assert s.updater.action() == .Some("Retry install") && !s.quit
+    s.panel = .None
+    tell(mut s, .NextUpdateStep)
+    hear(mut s, News { step: .Install })
+    assert s.quit
+}
+
+test "only web addresses are opened as links" {
+    assert web_address("https://github.com/DevAccel-Labs/DAL-gitgraph/pull/3")
+    for url in ["", "file:///etc/passwd", "javascript:alert(1)", "calc.exe", "https://a b", "https://a\n", "https://a\"&calc"] {
+        assert !web_address(url)
+    }
+}

@@ -79,16 +79,40 @@ priv fn setting(mut v: ui.View<Msg>, key: str, title: str) {
     label(mut v, key, title, SOFT, 12.5)
 }
 
+priv fn updates_section(u: Updater, mut v: ui.View<Msg>) {
+    v.row("updates", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+        v.col("text", ui.Box { gap: 4.0 }) { mut v =>
+            label(mut v, "title", "Version $APP_VERSION", TEXT, 13.0, ui.FACE_SEMIBOLD)
+            paragraph(mut v, "status", u.status(), if u.problem.is_empty() { MUTED } else { GOLD }, 12.0)
+        }
+        if u.place.target.is_empty() { return }
+        if u.action() is .Some(title) { button(mut v, "act", title, .NextUpdateStep, .Bright, "", 26.0) }
+        else { button(mut v, "check", "Check for updates", .CheckUpdate(true), if u.moving() { .Dim } else { .Plain }, "", 26.0) }
+    }
+    if u.place.target.is_empty() { return }
+    check_row(mut v, "auto", "Check for updates automatically", !u.manual, .AutoUpdates)
+}
+
 fn settings_panel(s: State, p: Project, mut v: ui.View<Msg>) {
     let r = p.repo
     panel_title(mut v, "Settings")
     v.col("content", ui.Box { pad: ui.Insets.xy(18.0, 16.0), gap: 8.0 }) { mut v =>
+        updates_section(s.updater, mut v)
+        space_y(mut v, "updates-end", 6.0)
+        hline(mut v, "updates-rule")
+        space_y(mut v, "updates-after", 2.0)
         label(mut v, "git", "Git identity", TEXT, 13.0, ui.FACE_SEMIBOLD)
-        paragraph(mut v, "git-help", "Names you as the author of new commits, in every repository on this computer.", MUTED, 12.0)
-        setting(mut v, "name-label", "Name")
-        text_input(mut v, "name", "Your name", s.identity.name, .UserName)
-        setting(mut v, "email-label", "Email")
-        text_input(mut v, "email", "you@example.com", s.identity.email, .UserEmail)
+        paragraph(mut v, "git-help", "The author of your new commits, in every repository on this computer.", MUTED, 12.0)
+        v.row("identity", ui.Box { gap: 10.0 }) { mut v =>
+            v.col("who", ui.Box { gap: 6.0 }) { mut v =>
+                setting(mut v, "label", "Name")
+                text_input(mut v, "input", "Your name", s.identity.name, .UserName)
+            }
+            v.col("mail", ui.Box { gap: 6.0 }) { mut v =>
+                setting(mut v, "label", "Email")
+                text_input(mut v, "input", "you@example.com", s.identity.email, .UserEmail)
+            }
+        }
         space_y(mut v, "between", 6.0)
         hline(mut v, "rule")
         space_y(mut v, "after", 2.0)

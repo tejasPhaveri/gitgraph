@@ -1,0 +1,30 @@
+namespace dal_gitgraph
+
+// scripts/version.sh keeps this in step with package.blood and Info.plist.
+const APP_VERSION: str = "0.3.0"
+
+/// Checks the signature on every update. The private half never enters the repository.
+const UPDATE_KEY: str = "4710eed409034ecf0b37d50e7ef27e7b9f8bb17d67c4c66fce51c2993a6c7864"
+
+@derive(Copy, Eq)
+struct Version { major: u64, minor: u64, patch: u64 }
+
+/// Only plain releases such as 1.2.3. Anything else is never offered as an update.
+fn read_version(text: str) -> Option<Version> {
+    let parts = text.split(".")
+    if parts.len() != 3 { return .None }
+    let major = std.num.parse_u64(parts[0]) catch { std.Overflow { .. } | std.Malformed { .. } => return .None }
+    let minor = std.num.parse_u64(parts[1]) catch { std.Overflow { .. } | std.Malformed { .. } => return .None }
+    let patch = std.num.parse_u64(parts[2]) catch { std.Overflow { .. } | std.Malformed { .. } => return .None }
+    let v = Version { major, minor, patch }
+    if "$major.$minor.$patch" != text { return .None }
+    .Some(v)
+}
+
+fn newer(text: str, than: str) -> bool {
+    let .Some(a) = read_version(text) else { return false }
+    let .Some(b) = read_version(than) else { return false }
+    if a.major != b.major { return a.major > b.major }
+    if a.minor != b.minor { return a.minor > b.minor }
+    a.patch > b.patch
+}

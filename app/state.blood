@@ -73,6 +73,9 @@ struct State {
     whole_files: bool = false
     smoke: bool = false
     render_only: bool = false
+    updater: Updater = Updater {}
+    quit: bool = false
+    failed: bool = false
     width: f32 = 1300.0
     height: f32 = 814.0
 }
@@ -86,14 +89,15 @@ enum Msg {
     ToggleColumn(Column), ResetColumns, GrabColumn(Columns), DragColumn(Column, f32), DropColumn,
     More, Select(str), CompareWith(str), ClearDetail, Step(i64), HistoryFile(Change), PageDiff(bool),
     Wrap, WholeFiles, Reveal(Opening), SplitDiff(bool), Run(Verb), Start(Verb, str), Submit, Remote(str), KeepChanges(Keep), SaveSettings,
-    Copy(str), CopyPatch, OpenUrl(str), Dismiss
+    CheckUpdate(bool), NextUpdateStep, UpdateTick, AutoUpdates, Copy(str), CopyPatch, OpenUrl(str), Dismiss
 }
 
 fn State.session(s: State) -> Session {
     let paths: Vec<str> = []
     for p in s.projects { paths.push(p.repo.root.clone()) }
     Session { projects: paths, selected: s.active, recents: s.recent.clone(), layout: s.layout,
-        split_diff: s.split_diff, no_wrap: s.no_wrap, whole_files: s.whole_files, destinations: s.destinations.clone() }
+        split_diff: s.split_diff, no_wrap: s.no_wrap, whole_files: s.whole_files, destinations: s.destinations.clone(),
+        version: APP_VERSION.clone(), manual_updates: s.updater.manual }
 }
 
 fn State.busy(s: State) -> bool { !s.running.is_empty() }

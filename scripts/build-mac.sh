@@ -2,6 +2,7 @@
 set -eu
 root=$(CDPATH='' cd "$(dirname "$0")/.." && pwd)
 cd "$root"
+./scripts/version.sh >/dev/null
 mkdir -p .build dist
 stage=$(mktemp -d "$root/.build/mac.XXXXXXXX")
 app="$stage/DAL-gitgraph.app"

@@ -30,6 +30,10 @@ fn welcome(s: State, mut v: ui.View<Msg>) {
             button(mut v, "open", "Open repository", .Choose, .Bright, "folder", 30.0)
             button(mut v, "path", "Open by path…", .Show(.Projects), .Plain, "", 30.0)
         }
+        if s.updater.has_news() {
+            space_y(mut v, "update-gap", 14.0)
+            let _ = update_pill(s, mut v)
+        }
         if s.busy() || !s.recent.is_empty() {
             space_y(mut v, "under", 19.0)
             if s.busy() { label(mut v, "busy", s.running, MUTED, 12.0) }

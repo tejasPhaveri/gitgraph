@@ -39,7 +39,7 @@ render welcome --width 1100 --height 700
 render history --repo "$repo/../Waypoint QA" --repo "$repo/../Guide" --repo "$repo"
 render details --repo "$repo" --commit 2
 render search --repo "$repo" --search offline --width 940 --height 590
-for panel in branch remote commit columns branches authors settings pull reset; do
+for panel in branch remote commit columns branches authors settings pull reset offered downloading ready; do
     render "$panel" --repo "$repo" --panel "$panel" --width 940 --height 590
 done
 render patch --repo "$repo" --commit 1 --panel patch

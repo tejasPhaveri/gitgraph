@@ -10,6 +10,9 @@ struct Session {
     no_wrap: bool = false
     whole_files: bool = false
     destinations: Vec<Destination> = []
+    /// The version that last saved this file, to notice an update.
+    version: str = ""
+    manual_updates: bool = false
 }
 
 fn settings_base() -> str needs { std.sys.Env } {

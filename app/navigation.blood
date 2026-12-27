@@ -38,7 +38,8 @@ fn tabs(s: State, mut v: ui.View<Msg>) {
         v.spacer("gap", .Fixed(6.0), .Fixed(1.0))
         glyph_button(mut v, "open", "plus", "+", .Choose, SOFT, 26.0)
         v.space()
-        let room = width - used - 130.0
+        let pill = update_pill(s, mut v)
+        let room = width - used - 130.0 - pill
         if room > 92.0 {
             if s.busy() && !s.refreshing { bounded(mut v, "busy", s.running, room, MUTED, 12.0) }
             else if !s.note.is_empty() { bounded(mut v, "note", s.note, room, SOFT, 12.0) }
@@ -74,17 +75,16 @@ priv fn summary(names: Vec<str>) -> str {
     match names.len() { 0 => "Show All", 1 => scope_label(names[0]), n => "$n selected" }
 }
 
-priv fn remotes_toggle(p: Project, mut v: ui.View<Msg>) {
-    let shown = !p.scope.hide_remotes
+fn check_row(mut v: ui.View<Msg>, key: str, title: str, on: bool, move msg: Msg, face: u8 = ui.FACE_REGULAR) {
     let box = v.style(ui.Style { radius: 3.0, bg: .Some(color(0x262626)), border_w: 1.0, border: .Some(color(0x6c6c6c)) })
-    v.row("remotes", ui.Box { w: .Hug, h: .Fixed(26.0), gap: 7.0, align: .Center }) { mut v =>
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(26.0), gap: 7.0, align: .Center }) { mut v =>
         v.row("box", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), align: .Center, justify: .Center, style: box }) { mut v =>
-            if shown { icon(mut v, "check", "checkmark", "✓", TEXT, 12.0, 9.5) }
+            if on { icon(mut v, "check", "checkmark", "✓", TEXT, 12.0, 9.5) }
         }
-        label(mut v, "name", "Show Remote Branches", TEXT, 13.0, ui.FACE_SEMIBOLD)
+        label(mut v, "name", title, TEXT, 13.0, face)
     }
-    v.on_click(.ToggleRemotes)
-    v.describe(0, if shown { "Hide remote branches" } else { "Show remote branches" })
+    v.on_click(move msg)
+    v.describe(if on { ui.CHECKED } else { 0 }, title)
 }
 
 fn toolbar(s: State, mut v: ui.View<Msg>) {
@@ -105,7 +105,7 @@ fn toolbar(s: State, mut v: ui.View<Msg>) {
                 dropdown(mut v, "people", summary(p.scope.authors), std.num.clamp(spare * 0.3, 110.0, 200.0), .Authors,
                     s.panel == Panel.Authors, "Choose the authors to show")
                 v.spacer("space", .Fixed(8.0), .Fixed(1.0))
-                remotes_toggle(p, mut v)
+                check_row(mut v, "remotes", "Show Remote Branches", !p.scope.hide_remotes, .ToggleRemotes, ui.FACE_SEMIBOLD)
             }
             v.space()
             if p.finding {

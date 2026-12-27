@@ -287,9 +287,9 @@ test "settings save one global identity and one destination for each repository"
         present(mut w, s)
         assert s.panel == Panel.Settings && s.identity == Identity {}
         let form = sheet().child("content")
-        click(mut w, mut s, form.child("name"))
+        click(mut w, mut s, form.child("identity").child("who").child("input"))
         send_input(mut w, mut s, .Commit { text: "Mira Chen" })
-        click(mut w, mut s, form.child("email"))
+        click(mut w, mut s, form.child("identity").child("mail").child("input"))
         send_input(mut w, mut s, .Commit { text: "mira@example.invalid" })
         click(mut w, mut s, form.child("base").child("input"))
         send_input(mut w, mut s, .Commit { text: "qa" })

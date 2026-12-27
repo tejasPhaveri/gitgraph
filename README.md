@@ -1,16 +1,16 @@
 # DAL-gitgraph
 
-DAL-gitgraph is a native Git client for Apple Silicon Macs and Ubuntu desktops. Its interface and Git integration are written in [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23). It opens local working trees in project tabs and uses the Git executable on your system. You can run the app without installing Blood, an editor or a web runtime.
+DAL-gitgraph is a native Git client for Apple Silicon Macs, Ubuntu desktops and Windows. Its interface and Git integration are written in [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23). It opens local working trees in project tabs and uses the Git executable on your system. You can run the app without installing Blood, an editor or a web runtime.
 
 ![DAL-gitgraph showing the commit graph and three project tabs in a temporary repository](docs/history.png)
 
 ## Install
 
-Download the package for your machine from [GitHub Releases](https://github.com/DevAccel-Labs/DAL-gitgraph/releases/latest). The release also includes SHA-256 checksums and a source archive.
+Download the package for your machine from [GitHub Releases](https://github.com/DevAccel-Labs/DAL-gitgraph/releases/latest). The release also includes SHA-256 checksums and a source archive. You only do this once: after that, the app [updates itself](#updates).
 
 ### macOS on Apple Silicon
 
-Use macOS 15 or later with Git available. Unzip `DAL-gitgraph-macOS-arm64.zip` and open `DAL-gitgraph.app`. The app uses an ad hoc signature. It has no Developer ID signature or Apple notarization. macOS may ask you to review a downloaded copy. You can also build locally using the instructions below.
+Use macOS 15 or later with Git available. Unzip `DAL-gitgraph-macOS-arm64.zip`, move `DAL-gitgraph.app` to the Applications folder and open it from there. The app uses an ad hoc signature. It has no Developer ID signature or Apple notarization. macOS may ask you to review a downloaded copy. You can also build locally using the instructions below.
 
 ### Ubuntu 24.04 and 26.04 LTS
 
@@ -18,11 +18,15 @@ Run `dpkg --print-architecture`. Choose the `amd64` package for x86-64 or the `a
 
 ```sh
 sudo apt update
-sudo apt install "./dal-gitgraph_0.2.0_$(dpkg --print-architecture).deb"
+sudo apt install "./dal-gitgraph_0.3.0_$(dpkg --print-architecture).deb"
 dal-gitgraph
 ```
 
 The package installs a desktop launcher and a private copy of wgpu-native. APT installs Git, Zenity, fonts, the Vulkan loader and Mesa drivers. The app uses Wayland or X11. The release tests exercise both window systems with Mesa software rendering. Use **Open by path** if a desktop picker is unavailable. Links open through `xdg-open`.
+
+### Windows 10 and 11 (experimental)
+
+Run `DAL-gitgraph-Windows-x64-Setup.exe` on a 64-bit x86 PC with [Git for Windows](https://git-scm.com/download/win) installed. It installs for your user only and needs no administrator rights. The program isn't code-signed, so SmartScreen may warn you: choose **More info**, then **Run anyway**. Blood labels its Windows support experimental, and so is this build.
 
 ### Ubuntu under WSL 2
 
@@ -34,6 +38,16 @@ dal-gitgraph --repo "$PWD"
 ```
 
 The release tests covered X11 and Wayland in Ubuntu containers. WSLg has not been tested directly on Windows.
+
+### Updates
+
+DAL-gitgraph looks for a new version 15 seconds after it starts and then once an hour. When there is one, a button appears beside the tabs: **Update** downloads it, and **Restart to update** installs it and reopens your repositories. Settings shows your version, has a **Check for updates** button and lets you turn the automatic check off.
+
+The releases are in a private repository, so updating uses the [GitHub CLI](https://cli.github.com). Install it and run `gh auth login` once with an account that can see the repository.
+
+Every update is checked before it replaces anything. The app accepts only a newer version whose description carries a valid Ed25519 signature from the project's key, and whose file matches the signed size and SHA-256 checksum. On macOS and Windows it also starts the new version once to prove that it runs. If a step fails, the version you have stays in place.
+
+On macOS and Windows the app replaces itself. On Ubuntu, APT installs the package and your desktop asks for your password. Version 0.2.0 and earlier can't update themselves, so install 0.3.0 by hand.
 
 ### Open a project
 
@@ -70,7 +84,7 @@ esac
 
 ### Keyboard shortcuts
 
-On Ubuntu, use **Ctrl** for **⌘**, **Shift** for **⇧** and **Enter** for **Return** throughout this guide.
+On Ubuntu and Windows, use **Ctrl** for **⌘**, **Shift** for **⇧** and **Enter** for **Return** throughout this guide.
 
 | Keys | Action |
 | --- | --- |
@@ -85,13 +99,13 @@ On Ubuntu, use **Ctrl** for **⌘**, **Shift** for **⇧** and **Enter** for **R
 
 ## Behavior and limits
 
-DAL-gitgraph uses ordinary Git arguments, literal pathspecs and the existing Git configuration. Git hooks, filters and credential helpers can run, so use trusted repositories. Remote operations use your existing credentials with terminal prompts disabled. Pull requests use the GitHub CLI and its login. There is no built-in login flow, clone wizard, force push, hard reset or conflict editor.
+DAL-gitgraph uses ordinary Git arguments, literal pathspecs and the existing Git configuration. Git hooks, filters and credential helpers can run, so use trusted repositories. Remote operations use your existing credentials with terminal prompts disabled. Pull requests use the GitHub CLI and its login. There is no built-in login flow, clone wizard, force push or conflict editor.
 
 The active repository refreshes locally about every 15 seconds while idle, and its pull requests about every two minutes. DAL-gitgraph checks the repository root and HEAD before applying edits. These checks help detect changes from other clients. Git's own locking and conflict rules still apply. Branch deletion uses `git branch -d`.
 
-The app saves open tabs, recent folders, column widths, the diff view choices and pull request destinations in `~/Library/Application Support/DAL-gitgraph/session.json` on macOS or `~/.config/DAL-gitgraph/session.json` on Ubuntu. The app honors an absolute `XDG_CONFIG_HOME` in place of `~/.config`. If this file does not exist, DAL-gitgraph reopens tabs and recent folders from the previous version. It leaves the earlier session file untouched. Use `--no-session` to skip reading and writing session state. You can repeat `--repo PATH`.
+The app saves open tabs, recent folders, column widths, the diff view choices and pull request destinations in `~/Library/Application Support/DAL-gitgraph/session.json` on macOS `~/.config/DAL-gitgraph/session.json` on Ubuntu or `%LOCALAPPDATA%\DAL-gitgraph\session.json` on Windows. Downloaded updates go in an `updates` folder beside it. The app honors an absolute `XDG_CONFIG_HOME` in place of `~/.config`. If this file does not exist, DAL-gitgraph reopens tabs and recent folders from the previous version. It leaves the earlier session file untouched. Use `--no-session` to skip reading and writing session state. You can repeat `--repo PATH`.
 
-Patch capture is bounded at 4 MiB, with up to 12,000 displayed lines and 280 lines per page. Individual long lines are shortened. Non-UTF-8 paths fail closed. Use Git directly for unusually large output or unsupported paths.
+Patch capture is bounded at 4 MiB, with up to 12,000 displayed lines, split into pages. Non-UTF-8 paths fail closed. Use Git directly for unusually large output or unsupported paths.
 
 ## Build on macOS
 
@@ -105,7 +119,7 @@ open dist/DAL-gitgraph.app
 
 `make mac` runs checks, lint and the native test suite, then builds and ad-hoc signs the release app and makes the Mac ZIP. `make verify` extracts the ZIP, checks the signature and linked libraries, renders every screen, runs a live window test with a real right-click and checks that sample refs and working state are unchanged. This needs a signed-in Mac desktop with Metal. `make test` runs the test suite separately. `make icon` rebuilds the bundled vector-derived icon with Swift and iconutil. `make source` packages the sources, scripts, notices and screenshots.
 
-The only code outside Blood is `app/native`, a small AppKit bridge that passes right-clicks to the UI. The toolkit drops them on macOS. On Ubuntu, click a label or use **…** instead.
+The only code outside Blood is `app/native`, a small AppKit bridge that passes right-clicks to the UI, which the toolkit drops on macOS, and smooths text. On Ubuntu and Windows, click a label or use **…** instead.
 
 The project uses the Blood UI, UI app and desktop packages. Their license and notices ship under `assets/Blood` and in the app bundle.
 
@@ -122,14 +136,21 @@ The Ubuntu 24.04 build image downloads the matching [Blood compiler](https://git
 
 The build runs checks, lint and native tests. A second Ubuntu image installs the resulting Debian package, renders eight screens and opens live windows on Xvfb and Weston as an unprivileged user. It verifies the installed files and the renderer path. It also checks that Git state, refs and the saved session are unchanged. The package is exported to `dist/` only after these checks pass. The same installers were also tested on Ubuntu 26.04 LTS.
 
-## Native Windows status
+## Build on Windows
 
-[Blood's UI documentation](https://github.com/anomalyco/blood/blob/v0.0.23/pkg/ui/README.md) classifies its Win32, Direct3D 12 and DirectWrite backend as experimental. The [Windows build guide](https://github.com/anomalyco/blood/blob/v0.0.23/docs/windows-bootstrap.md) distinguishes compiler support from desktop UI testing.
-
-On the Mac, `make windows-check` successfully generated Windows x64 LLVM IR and compiled all generated modules to AMD64 COFF objects. This verifies the Blood code generation path. The native Windows C modules, SDK link, window, Git for Windows behavior and packaging remain unverified. The Ubuntu installer is the option for WSL 2. This release has no native Windows executable.
-
-The included `scripts/check-windows.ps1` is a separate native build and window smoke test for a Windows machine. It needs Blood 0.0.23, Git, Clang, LLD, Visual Studio C++ Build Tools and the Windows SDK. Run it from PowerShell in an x64 Native Tools environment. It builds a release executable and opens a disposable Git repository.
+Blood's [Windows support](https://github.com/anomalyco/blood/blob/v0.0.23/docs/windows-bootstrap.md) and its Direct3D 12 window backend are experimental. Install Git, PowerShell 7, Clang 16 or newer with `lld-link`, the Visual Studio C++ Build Tools with a Windows SDK, and [Inno Setup 6](https://jrsoftware.org/isinfo.php). From an x64 Native Tools prompt, run
 
 ```powershell
-pwsh -File .\scripts\check-windows.ps1
+pwsh -File .\scripts\build-windows.ps1
 ```
+
+The script downloads the pinned compiler and verifies its checksum. It runs checks, lint and the native tests, opens a live window on a temporary repository, and writes the program and its setup to `dist`. On a Mac, `make windows-check` only checks that the Blood code compiles for Windows.
+
+## Release
+
+1. Set the version with `scripts/version.sh 1.2.3` and commit.
+2. Build that commit on each system: `make mac source` on a Mac, `make ubuntu` for `amd64` and `arm64` on Linux, and `scripts/build-windows.ps1` on Windows. Copy the packages into `dist` on the Mac.
+3. Run `scripts/release.sh --local` to sign them into `dist/feed`. Test the update from an older build with `scripts/verify-update-mac.sh`, `scripts/verify-update-ubuntu.sh` and `scripts/verify-update-windows.ps1`.
+4. Run `scripts/release.sh NOTES.md` to upload a draft, then `scripts/release.sh --publish`. Installed apps offer the update within an hour.
+
+The signing key is in the login keychain of the Mac that makes releases, as **DAL-gitgraph update signing key**. Keep a backup somewhere safe and never commit it. Installed apps trust only this key, so without it they can't update and everyone has to install by hand again.

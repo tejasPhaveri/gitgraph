@@ -14,6 +14,10 @@ struct Launch {
     scripted: bool = false
     render_only: bool = false
     smoke: bool = false
+    feed: str = ""
+    self_update: bool = false
+    smoke_update: bool = false
+    version: bool = false
 }
 
 fn launch_options(args: Vec<str>) -> Launch {
@@ -27,6 +31,10 @@ fn launch_options(args: Vec<str>) -> Launch {
             "--repo" => { opts.paths.push(value.clone()); i += 1 }
             "--headless-render" => { opts.render_only = true; opts.scripted = true; opts.clean = true; i += 1 }
             "--frames" => { opts.scripted = true; opts.clean = true; i += 1 }
+            "--version" => opts.version = true
+            "--self-update" => opts.self_update = true
+            "--smoke-update" => opts.smoke_update = true
+            "--update-feed" => { opts.feed = value.clone(); i += 1 }
             "--no-session" => opts.clean = true
             "--smoke-window" => { opts.smoke = true; opts.clean = true }
             "--pulls" => opts.pulls = true
@@ -97,6 +105,8 @@ fn script_panel(g: Git, mut s: State, opts: Launch, root: str) needs { std.sys.F
             s.panel = .Authors
         }
         "settings" => {
+            s.updater.place = Place { target: "/Applications/DAL-gitgraph.app" }
+            s.updater.checked = true
             s.identity = Identity { name: "Mira Chen", email: "mira@example.invalid" }
             s.base = s.destination(s.projects[i].repo)
             s.panel = .Settings
@@ -114,6 +124,12 @@ fn script_panel(g: Git, mut s: State, opts: Launch, root: str) needs { std.sys.F
             s.split_diff = opts.panel == "split"
         }
         "help" => s.panel = .Help
+        "offered" | "downloading" | "ready" => {
+            s.updater.place = Place { target: "/Applications/DAL-gitgraph.app" }
+            s.updater.offer = Offer { version: "9.0.0", size: 100 }
+            s.updater.done = 43
+            s.updater.stage = match opts.panel { "offered" => .Offered, "ready" => .Ready, _ => .Fetching }
+        }
         _ => {}
     }
 }
@@ -129,6 +145,12 @@ fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
         capacity: 4096
     })
     if !s.note.is_empty() && !s.busy() { sh.every("notice", std.time.millis(3300), .Dismiss) }
+    if s.updater.moving() || s.updater.presses { sh.every("update-progress", std.time.millis(250), .UpdateTick) }
+    if s.updater.checks_itself() {
+        // Leave the start of a session to the repository, then look once an hour.
+        if s.updater.checked { sh.every("update-hourly", std.time.millis(3600000), .CheckUpdate(false)) }
+        else { sh.every("update-first", std.time.millis(15000), .CheckUpdate(false)) }
+    }
     if s.smoke { sh.every("smoke-step", std.time.millis(80), .Tick) }
     if s.busy() || s.pulls_loading { sh.every("jobs", std.time.millis(32), .Tick) }
     else if !s.projects.is_empty() && s.panel == Panel.None {
@@ -195,9 +217,38 @@ fn smoke_step(mut s: State, step: u64) -> Option<u8> needs { ContextClicks } {
     if step > 40 { .Some(5) } else { .None }
 }
 
+/// Hand the worker its next step and take in what it finished.
+fn updater_effects(mut s: State, orders: std.sync.Channel<Order>, news: std.sync.Channel<News>) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    let changed = false
+    if move s.updater.order is .Some(order) {
+        if orders.try_send(move order) is .Err(_) { s.updater.stage = .Idle }
+        changed = true
+    }
+    s.updater.order = .None
+    // The live update check presses the button for the user.
+    if s.updater.presses {
+        if !s.updater.problem.is_empty() { std.sys.Stdio.eprintln(s.updater.problem); s.failed = true }
+        else if s.updater.stage == Stage.Idle && s.updater.checked { std.sys.Stdio.eprintln("No update was offered."); s.failed = true }
+        else if s.updater.stage == Stage.Idle { check_now(mut s.updater, true) }
+        else if s.updater.action().is_some() { next_update_step(mut s) }
+    }
+    if s.updater.stage == Stage.Fetching {
+        if (try std.sys.Fs.stat(s.updater.place.package(s.updater.offer))) is .Ok(file) {
+            changed = changed || file.len != s.updater.done
+            s.updater.done = file.len
+        }
+    }
+    loop {
+        let .Ok(item) = news.try_recv() else { break }
+        hear(mut s, move item)
+        changed = true
+    }
+    changed
+}
+
 fn window_loop(mut s: State, file: str, requests: std.sync.Channel<Job>, pulls: std.sync.Channel<Job>,
-        replies: std.sync.Channel<Answer>)
-        -> u8 needs { ui.WindowHost, ui.desktop.Host, std.sys.Fs, std.sys.Process, ContextClicks } {
+        replies: std.sync.Channel<Answer>, orders: std.sync.Channel<Order>, news: std.sync.Channel<News>)
+        -> u8 needs { ui.WindowHost, ui.desktop.Host, std.sys.Fs, std.sys.Process, std.sys.Stdio, ContextClicks } {
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     if std.os.target() is .MacOs { r.font(CODE_FACE, "Menlo") }
     defer r.close()
@@ -232,6 +283,9 @@ fn window_loop(mut s: State, file: str, requests: std.sync.Channel<Job>, pulls: 
             finish(mut s, move result)
             r.invalidate_all()
         }
+        if updater_effects(mut s, orders, news) { r.invalidate_all() }
+        if s.quit { return 0 }
+        if s.failed { return 6 }
         if r.open_error_count() > 0 { return 2 }
     }
     if r.open_error_count() > 0 { 2 } else { 0 }
@@ -240,24 +294,39 @@ fn window_loop(mut s: State, file: str, requests: std.sync.Channel<Job>, pulls: 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, ContextClicks } {
         let opts = launch_options(std.os.args())
+        if opts.version { return say("$APP_NAME $APP_VERSION") }
+        if opts.self_update { return self_update(git_host(), find_place(settings_base()), opts.feed) }
         let base = if opts.clean { "" } else { settings_base() }
         let file = session_file(base)
         let g = git_host()
-        let s = boot(g, opts, restore_session(base))
+        let session = restore_session(base)
+        let s = boot(g, opts, session)
+        if !opts.scripted { s.updater = Updater { place: find_place(base), feed: opts.feed.clone(), manual: session.manual_updates, presses: opts.smoke_update } }
+        if session.version != APP_VERSION && !base.is_empty() {
+            s.persist = true
+            if newer(APP_VERSION, session.version) { s.note = "Updated to version $APP_VERSION" }
+        }
         let requests = std.sync.Channel.unbounded<Job>()
         let pulls = std.sync.Channel.unbounded<Job>()
         let replies = std.sync.Channel.unbounded<Answer>()
+        let orders = std.sync.Channel.unbounded<Order>()
+        let news = std.sync.Channel.unbounded<News>()
+        defer orders.release()
+        defer news.release()
         defer requests.release()
         defer pulls.release()
         defer replies.release()
         scope {
             let worker = fork { process_jobs(g, requests, replies) }
             let github = fork { process_jobs(g, pulls, replies) }
-            let code = window_loop(mut s, file, requests, pulls, replies)
+            let updates = fork { process_updates(g, orders, news) }
+            let code = window_loop(mut s, file, requests, pulls, replies, orders, news)
+            orders.close()
             requests.close()
             pulls.close()
             worker.join_ok()
             github.join_ok()
+            updates.join_ok()
             code
         }
     }

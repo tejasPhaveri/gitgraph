@@ -127,6 +127,10 @@ fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Input(f, value) => edit(mut s, f, move value)
         .Tick => {}
         .Dismiss => s.note = ""
+        .CheckUpdate(asked) => check_now(mut s.updater, asked)
+        .NextUpdateStep => next_update_step(mut s)
+        .UpdateTick => {}
+        .AutoUpdates => { s.updater.manual = !s.updater.manual; s.persist = true }
         .Escape => { dismiss(mut s); cmds.focus(ui.NO_KEY) }
         .Copy(value) => { s.copy = move value; if s.panel.floats() { s.panel = .None } }
         .CopyPatch => { if !s.projects.is_empty() { s.copy = s.projects[s.active].patch.raw.clone() } }

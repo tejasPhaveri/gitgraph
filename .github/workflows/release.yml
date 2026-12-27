@@ -154,7 +154,7 @@ jobs:
       - name: Get the published release
         if: needs.sign.result != 'success'
         shell: bash
-        run: gh release download --dir dist/feed
+        run: gh release download --pattern '*' --dir dist/feed
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: needs.sign.result == 'success'
         with: { pattern: packages-*, path: dist/feed, merge-multiple: true }

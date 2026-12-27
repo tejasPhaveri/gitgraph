@@ -91,7 +91,7 @@ fn find_place(base: str) -> Place needs { std.sys.Process, std.sys.Fs } {
     let exe = std.sys.Process.self_path() catch { std.sys.IoError { .. } => return Place { reason: "Could not find the installed app." } }
     let place = if std.os.target() is .MacOs { mac_target(exe) }
         else if std.os.target() is .Windows {
-            let folder = std.path.parent(exe) ?? ""
+            let folder = std.path.parent(slashes(exe)) ?? ""
             if std.sys.Fs.exists(std.path.join(folder, "unins000.exe")) ?? false { Place { target: exe } }
             else { Place { reason: "This copy wasn't installed with the setup program, so it doesn't update itself." } }
         } else if exe == "/usr/lib/dal-gitgraph/DAL-gitgraph" { Place { target: exe } }

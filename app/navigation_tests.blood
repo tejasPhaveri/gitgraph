@@ -14,7 +14,7 @@ test "search finds commits by either hash length, author, date and message" {
         let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-find")?
         defer tmp.close_quiet()
         let g = git_host()
-        let root = tmp.path()
+        let root = slashes(tmp.path())
         test_repo(g, root)?
         // The date sits at noon, so no time zone moves it to another year.
         let old = git_host()
@@ -72,7 +72,7 @@ test "the branches dropdown filters names, takes several choices and shows all a
         let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-choose")?
         defer tmp.close_quiet()
         let g = git_host()
-        let root = tmp.path()
+        let root = slashes(tmp.path())
         test_repo(g, root)?
         let _ = execute(g, root, ["commit", "--allow-empty", "-m", "Base"])?
         let _ = execute(g, root, ["branch", "launch-docs"])?
@@ -117,7 +117,7 @@ test "the authors dropdown narrows history to the chosen people" {
         let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-people")?
         defer tmp.close_quiet()
         let g = git_host()
-        let root = tmp.path()
+        let root = slashes(tmp.path())
         test_repo(g, root)?
         for who in ["Ada", "Ada Byron", "R. [Bot]*", "Ada"] {
             let _ = execute(g, root, ["commit", "--allow-empty", "-m", "By $who", "--author", "$who <a@example.invalid>"])?
@@ -155,7 +155,7 @@ test "a branch's menu checks it out, scopes the graph and starts a pull request"
         let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-branch")?
         defer tmp.close_quiet()
         let g = git_host()
-        let root = tmp.path()
+        let root = slashes(tmp.path())
         test_repo(g, root)?
         let _ = execute(g, root, ["commit", "--allow-empty", "-m", "First"])?
         let _ = execute(g, root, ["remote", "add", "origin", "git@github.example.invalid:team/app.git"])?
@@ -207,7 +207,7 @@ test "columns hide from the header menu, resize by dragging and stay that way" {
         let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-columns")?
         defer tmp.close_quiet()
         let g = git_host()
-        let root = tmp.path()
+        let root = slashes(tmp.path())
         test_repo(g, root)?
         let _ = execute(g, root, ["commit", "--allow-empty", "-m", "First"])?
         let _ = execute(g, root, ["update-ref", "refs/remotes/origin/main", "HEAD"])?
@@ -233,7 +233,7 @@ test "columns hide from the header menu, resize by dragging and stay that way" {
         click(mut w, mut s, menu().index(2))
         assert s.layout.hide_author && s.panel == Panel.ColumnMenu
         assert w.rect_of(head.child("Author")).is_none() && w.rect_of(rows(s).index(0).child("author")).is_none()
-        let file = tmp.join("session.json")?
+        let file = slashes(tmp.join("session.json")?)
         save_session(file, s.session())?
         assert load_session(file).layout == s.layout
         tell(mut s, .ResetColumns)
@@ -268,11 +268,11 @@ test "settings save one global identity and one destination for each repository"
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-settings")?
         defer tmp.close_quiet()
-        let root = tmp.join("app")?
+        let root = slashes(tmp.join("app")?)
         std.sys.Fs.make_dir_all(root)?
         let g = git_host()
         // Never touch the configuration of whoever runs this test.
-        let config = tmp.join("global.gitconfig")?
+        let config = slashes(tmp.join("global.gitconfig")?)
         let env = [e.clone() for e in g.env if !e.starts_with("GIT_CONFIG_GLOBAL=")]
         env.push("GIT_CONFIG_GLOBAL=$config")
         g.env = move env

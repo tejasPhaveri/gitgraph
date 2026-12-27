@@ -5,7 +5,7 @@ test "a branch can be named before the first commit" {
         let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-first")?
         defer tmp.close_quiet()
         let g = git_host()
-        let root = tmp.path()
+        let root = slashes(tmp.path())
         test_repo(g, root)?
         apply(g, root, .Create, "HEAD", "starting")?
         assert status(g, root)?.branch == "starting"
@@ -17,9 +17,9 @@ test "merge conflict is reported with fresh state, abort restores the starting b
         let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-conflict")?
         defer tmp.close_quiet()
         let g = git_host()
-        let root = tmp.path()
+        let root = slashes(tmp.path())
         test_repo(g, root)?
-        let f = tmp.join("conflict")?
+        let f = slashes(tmp.join("conflict")?)
         std.sys.write_text(f, "base\n")?
         commit_all(g, root, "base")?
         apply(g, root, .Create, "HEAD", "topic")?
@@ -44,10 +44,10 @@ test "cherry-pick, revert, renamed files and binary patches" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-pick")?
         defer tmp.close_quiet()
-        let root = tmp.path()
+        let root = slashes(tmp.path())
         let g = git_host()
         test_repo(g, root)?
-        let file = tmp.join("old name.txt")?
+        let file = slashes(tmp.join("old name.txt")?)
         std.sys.write_text(file, "one\n")?
         commit_all(g, root, "first")?
         let first = status(g, root)?.oid
@@ -63,7 +63,7 @@ test "cherry-pick, revert, renamed files and binary patches" {
         assert std.sys.Fs.read_text(file)? == "one\n"
         assert inspect(g, root, status(g, root)?.oid, first)?.files.is_empty()
         let _ = execute(g, root, ["mv", "--", "old name.txt", "new name.txt"])?
-        std.sys.Fs.write(tmp.join("binary")?, [0, 1, 2, 3, 255])?
+        std.sys.Fs.write(slashes(tmp.join("binary")?), [0, 1, 2, 3, 255])?
         commit_all(g, root, "third")?
         let d = inspect(g, root, status(g, root)?.oid)?
         assert d.files.len() == 2 && d.files[0].path == "binary"
@@ -80,9 +80,9 @@ test "a missing nested repository never falls back to its parent" {
         let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-parent")?
         defer tmp.close_quiet()
         let g = git_host()
-        let root = tmp.path()
+        let root = slashes(tmp.path())
         test_repo(g, root)?
-        let child = tmp.join("folder")?
+        let child = slashes(tmp.join("folder")?)
         std.sys.Fs.make_dir_all(child)?
         std.sys.write_text(std.path.join(child, "keep.txt"), "local changes")?
         let stale = action(status(g, root)?, .Create, "HEAD")
@@ -101,7 +101,7 @@ test "repository worker responds off the window thread and drains after close" {
         let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-jobs")?
         defer tmp.close_quiet()
         let g = git_host()
-        let root = tmp.path()
+        let root = slashes(tmp.path())
         test_repo(g, root)?
         let requests = std.sync.Channel.new<Job>(1)
         let replies = std.sync.Channel.new<Answer>(1)

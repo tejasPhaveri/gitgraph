@@ -80,8 +80,8 @@ test "empty, staged, dirty, merged, tagged, filtered, detached and linked reposi
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph")?
         defer tmp.close_quiet()
-        let path = tmp.join("sample")?
-        let wt = tmp.join("second tree")?
+        let path = slashes(tmp.join("sample")?)
+        let wt = slashes(tmp.join("second tree")?)
         let g = git_host()
         std.sys.Fs.make_dir_all(path)?
         test_repo(g, path)?

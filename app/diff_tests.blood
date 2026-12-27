@@ -79,10 +79,10 @@ test "a preview hides the rest of the file and copies the ordinary patch" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-diff")?
         defer tmp.close_quiet()
-        let p = tmp.path()
+        let p = slashes(tmp.path())
         let g = git_host()
         test_repo(g, p)?
-        let file = tmp.join("a.txt")?
+        let file = slashes(tmp.join("a.txt")?)
         let body = ""
         for i in 1..201 { body.push("line $i\n") }
         std.sys.write_text(file, body)?

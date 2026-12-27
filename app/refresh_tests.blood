@@ -5,7 +5,7 @@ test "a late periodic refresh cannot swallow a click or overwrite a new selectio
         let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-refresh")?
         defer tmp.close_quiet()
         let g = git_host()
-        let root = tmp.path()
+        let root = slashes(tmp.path())
         test_repo(g, root)?
         let _ = execute(g, root, ["commit", "--allow-empty", "-m", "Root"])?
         let _ = execute(g, root, ["branch", "side"])?
@@ -36,7 +36,7 @@ test "quick branch choices and typing during a command settle on the last reques
         let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-scope")?
         defer tmp.close_quiet()
         let g = git_host()
-        let root = tmp.path()
+        let root = slashes(tmp.path())
         test_repo(g, root)?
         let _ = execute(g, root, ["commit", "--allow-empty", "-m", "Root"])?
         let _ = execute(g, root, ["branch", "side"])?
@@ -63,22 +63,22 @@ test "confirming with a moved branch fails and rebase succeeds after review" {
         let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-rebase")?
         defer tmp.close_quiet()
         let g = git_host()
-        let root = tmp.path()
+        let root = slashes(tmp.path())
         test_repo(g, root)?
         let _ = execute(g, root, ["commit", "--allow-empty", "-m", "Root"])?
         apply(g, root, .Create, "HEAD", "topic")?
-        std.sys.write_text(tmp.join("topic")?, "topic\n")?
+        std.sys.write_text(slashes(tmp.join("topic")?), "topic\n")?
         commit_all(g, root, "Add topic")?
         let s = boot(g, Launch { paths: [root.clone()] }, Session {})
         open_action(mut s, .Rebase, "refs/heads/main")
         assert !s.draft.expected.is_empty()
         apply(g, root, .Switch, "main")?
-        std.sys.write_text(tmp.join("readme")?, "main\n")?
+        std.sys.write_text(slashes(tmp.join("readme")?), "main\n")?
         commit_all(g, root, "Add readme")?
         let parent = status(g, root)?.oid
         apply(g, root, .Switch, "topic")?
         assert (try perform(g, root, s.draft)).is_err()
-        assert (std.sys.Fs.exists(tmp.join("readme")?) ?? true) == false
+        assert (std.sys.Fs.exists(slashes(tmp.join("readme")?)) ?? true) == false
         refresh(mut s)
         settle(g, mut s)
         open_action(mut s, .Rebase, "refs/heads/main")
@@ -87,6 +87,6 @@ test "confirming with a moved branch fails and rebase succeeds after review" {
         let r = s.projects[0].repo
         assert r.branch == "topic" && r.operation.is_empty() && r.log.len() == 3
         assert r.log[0].parents[0] == parent && r.log[0].subject == "Add topic"
-        assert std.sys.Fs.read_text(tmp.join("readme")?)? == "main\n"
+        assert std.sys.Fs.read_text(slashes(tmp.join("readme")?))? == "main\n"
     }
 }

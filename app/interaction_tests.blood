@@ -75,12 +75,12 @@ test "click a commit, read its details in place, open a file and create a branch
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-ui")?
         defer tmp.close_quiet()
-        let root = tmp.path()
+        let root = slashes(tmp.path())
         let g = git_host()
         test_repo(g, root)?
-        std.sys.write_text(tmp.join("demo.txt")?, "sample\n")?
+        std.sys.write_text(slashes(tmp.join("demo.txt")?), "sample\n")?
         commit_all(g, root, "Older")?
-        std.sys.write_text(tmp.join("demo.txt")?, "edited\n")?
+        std.sys.write_text(slashes(tmp.join("demo.txt")?), "edited\n")?
         commit_all(g, root, "Newer")?
         let s = State {}
         open_project(mut s, root)
@@ -149,9 +149,9 @@ test "project tabs keep independent searches, switch by shortcut, persist and re
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-tabs")?
         defer tmp.close_quiet()
-        let one = tmp.join("app")?
-        let two = tmp.join("docs")?
-        let file = tmp.join("session.json")?
+        let one = slashes(tmp.join("app")?)
+        let two = slashes(tmp.join("docs")?)
+        let file = slashes(tmp.join("session.json")?)
         let g = git_host()
         for name in [one.clone(), two.clone()] {
             std.sys.Fs.make_dir_all(name)?
@@ -195,9 +195,9 @@ test "renamed app restores previous tabs until the new session is saved" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-session")?
         defer tmp.close_quiet()
-        let base = tmp.path()
-        let legacy = std.path.join(tmp.join("Switchyard")?, "session.json")
-        let current = std.path.join(tmp.join("DAL-gitgraph")?, "session.json")
+        let base = slashes(tmp.path())
+        let legacy = std.path.join(slashes(tmp.join("Switchyard")?), "session.json")
+        let current = std.path.join(slashes(tmp.join("DAL-gitgraph")?), "session.json")
         let previous = Session { projects: ["one", "two"], selected: 1, recents: ["two", "one", "three"] }
         let empty = Session {}
         assert session_file(base) == current

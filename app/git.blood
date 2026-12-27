@@ -45,7 +45,16 @@ fn short_id(oid: str) -> str {
     oid[0..oid.floor_char_boundary(std.num.min(8u64, oid.len()))].clone()
 }
 
-fn filename(path: str) -> str { std.path.file_name(path) ?? path.clone() }
+/// Git writes paths with forward slashes on every system, and Windows accepts them. Elsewhere
+/// a backslash is an ordinary character in a name.
+fn slashes(path: str) -> str {
+    if std.os.target() is .Windows { path.replace("\\", "/") } else { path.clone() }
+}
+
+fn filename(path: str) -> str {
+    let p = slashes(path)
+    std.path.file_name(p) ?? p.clone()
+}
 
 fn command(g: Git, root: str, args: [str], budget: u64) -> std.sys.Command {
     let cmd = std.sys.command("git")

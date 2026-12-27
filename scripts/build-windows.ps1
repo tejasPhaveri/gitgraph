@@ -36,6 +36,8 @@ function Invoke-App([string[]] $arguments) {
 $env:GIT_CONFIG_NOSYSTEM = '1'
 $env:GIT_CONFIG_GLOBAL = 'NUL'
 $env:BLOOD_NO_VERDICT_CACHE = '1'
+# TEMP can hold a short name such as ADMINI~1, but Git answers with the long one.
+$env:TEMP = $env:TMP = Join-Path $env:LOCALAPPDATA 'Temp'
 $source = Join-Path $root 'app'
 if ($Version) {
     # Change the number in a copy, never in the checkout.

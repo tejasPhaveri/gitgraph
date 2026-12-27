@@ -53,14 +53,14 @@ test "a download must match its size and checksum" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-update")?
         defer tmp.close_quiet()
-        let file = std.path.join(tmp.path(), "package")
+        let file = std.path.join(slashes(tmp.path()), "package")
         std.sys.write_text(file, "hello\n")?
         let good = Offer { size: 6, sha256: "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03" }
         assert is_package(file, good)
         assert !is_package(file, Offer { size: 7, sha256: good.sha256.clone() })
         std.sys.write_text(file, "hellO\n")?
         assert !is_package(file, good)
-        assert !is_package(std.path.join(tmp.path(), "missing"), good)
+        assert !is_package(std.path.join(slashes(tmp.path()), "missing"), good)
     }
 }
 

@@ -40,7 +40,7 @@ test "a pull request needs a hosted remote and a different destination" {
         let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-pull")?
         defer tmp.close_quiet()
         let g = git_host()
-        let root = tmp.path()
+        let root = slashes(tmp.path())
         test_repo(g, root)?
         let _ = execute(g, root, ["commit", "--allow-empty", "-m", "Root"])?
         assert read_pulls(g, root)?.is_empty()

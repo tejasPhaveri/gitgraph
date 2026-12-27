@@ -11,10 +11,10 @@ test "commit details name both people, every file and a readable diff" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-details")?
         defer tmp.close_quiet()
-        let p = tmp.path()
+        let p = slashes(tmp.path())
         let g = git_host()
         test_repo(g, p)?
-        let file = tmp.join("-[literal] * .txt")?
+        let file = slashes(tmp.join("-[literal] {x} .txt")?)
         std.sys.write_text(file, "before\nsame\n")?
         commit_all(g, p, "Initial\n\nFull body")?
         let first = inspect(g, p, status(g, p)?.oid)?
@@ -50,7 +50,7 @@ test "branch actions reject stale confirmations" {
         let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-actions")?
         defer tmp.close_quiet()
         let g = git_host()
-        let p = tmp.join("primary")?
+        let p = slashes(tmp.join("primary")?)
         std.sys.Fs.make_dir_all(p)?
         test_repo(g, p)?
         let _ = execute(g, p, ["commit", "--allow-empty", "-m", "Root"])?
@@ -78,8 +78,8 @@ test "remote operations stay on a temporary local bare remote" {
         let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-remote")?
         defer tmp.close_quiet()
         let g = git_host()
-        let p = tmp.join("working")?
-        let remote = tmp.join("local.git")?
+        let p = slashes(tmp.join("working")?)
+        let remote = slashes(tmp.join("local.git")?)
         std.sys.Fs.make_dir_all(p)?
         test_repo(g, p)?
         let _ = execute(g, p, ["init", "--bare", "-b", "main", remote.clone()])?
@@ -93,8 +93,8 @@ test "remote operations stay on a temporary local bare remote" {
         apply(g, p, .Track, "refs/remotes/origin/main", "mirror")?
         assert status(g, p)?.upstream == "origin/main"
         // Someone else moves main and adds a branch.
-        let other = tmp.join("other")?
-        let _ = execute(g, tmp.path(), ["clone", "-q", remote.clone(), other.clone()])?
+        let other = slashes(tmp.join("other")?)
+        let _ = execute(g, slashes(tmp.path()), ["clone", "-q", remote.clone(), other.clone()])?
         test_repo(g, other)?
         std.sys.write_text(std.path.join(other, "news"), "news\n")?
         commit_all(g, other, "News")?
@@ -130,11 +130,11 @@ test "a commit's menu offers the same actions everywhere, merges included" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-commit")?
         defer tmp.close_quiet()
-        let root = tmp.path()
+        let root = slashes(tmp.path())
         let g = git_host()
         test_repo(g, root)?
-        let file = tmp.join("a.txt")?
-        let other = tmp.join("b.txt")?
+        let file = slashes(tmp.join("a.txt")?)
+        let other = slashes(tmp.join("b.txt")?)
         std.sys.write_text(file, "one\n")?
         commit_all(g, root, "first")?
         let first = status(g, root)?.oid

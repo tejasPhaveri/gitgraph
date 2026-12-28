@@ -10,14 +10,16 @@ if [ $# -gt 0 ]; then
     edit() { sed "$1" "$2" >"$2.new" && cat "$2.new" >"$2" && rm "$2.new"; }
     edit "s/^const APP_VERSION: str = .*/const APP_VERSION: str = \"$1\"/" "$source"
     edit "s/^\( *version: \)\"[^\"]*\"/\1\"$1\"/" app/package.blood
+    edit "s/^\( *version: \)\"[^\"]*\"/\1\"$1\"/" tui/package.blood
     edit "/<key>CFBundle.*Version.*<\/key>/s/<string>[^<]*</<string>$1</" assets/Info.plist
     current=$1
 fi
 package=$(sed -n 's/^ *version: "\(.*\)"$/\1/p' app/package.blood)
+terminal=$(sed -n 's/^ *version: "\(.*\)"$/\1/p' tui/package.blood)
 short=$(sed -n 's/.*<key>CFBundleShortVersionString<\/key><string>\([^<]*\)<.*/\1/p' assets/Info.plist)
 build=$(sed -n 's/.*<key>CFBundleVersion<\/key><string>\([^<]*\)<.*/\1/p' assets/Info.plist)
-if [ -z "$current" ] || [ "$package" != "$current" ] || [ "$short" != "$current" ] || [ "$build" != "$current" ]; then
-    echo "Versions differ: app $current, package $package, Info.plist $short ($build). Run scripts/version.sh $current." >&2
+if [ -z "$current" ] || [ "$package" != "$current" ] || [ "$terminal" != "$current" ] || [ "$short" != "$current" ] || [ "$build" != "$current" ]; then
+    echo "Versions differ: app $current, package $package, terminal package $terminal, Info.plist $short ($build). Run scripts/version.sh $current." >&2
     exit 1
 fi
 printf '%s\n' "$current"

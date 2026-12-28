@@ -1,6 +1,6 @@
 # DAL-gitgraph
 
-DAL-gitgraph is a native Git client for Apple Silicon Macs, Ubuntu desktops and Windows. Its interface and Git integration are written in [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23). It opens local working trees in project tabs and uses the Git executable on your system. You can run the app without installing Blood, an editor or a web runtime.
+DAL-gitgraph is a native Git client for Apple Silicon Macs, Ubuntu desktops and Windows. Its interface and Git integration are written in [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23). It opens local working trees in project tabs and uses the Git executable on your system. You can run the app without installing Blood, an editor or a web runtime. For repositories on a server or another computer, the same app runs [in a terminal](#in-a-terminal-on-linux).
 
 ![DAL-gitgraph showing the commit graph and three project tabs in a temporary repository](docs/history.png)
 
@@ -18,7 +18,7 @@ Run `dpkg --print-architecture`. Choose the `amd64` package for x86-64 or the `a
 
 ```sh
 sudo apt update
-sudo apt install "./dal-gitgraph_0.3.0_$(dpkg --print-architecture).deb"
+sudo apt install "./dal-gitgraph_0.4.0_$(dpkg --print-architecture).deb"
 dal-gitgraph
 ```
 
@@ -39,6 +39,31 @@ dal-gitgraph --repo "$PWD"
 
 The release tests covered X11 and Wayland in Ubuntu containers. WSLg has not been tested directly on Windows.
 
+### In a terminal on Linux
+
+When your code is on another machine, install the terminal app there. It shows the same graph, details and diffs and runs the same Git actions, in any terminal that reaches that machine, such as SSH or T3 Code. It is one file, needs only Git and the C library, and doesn't need a display.
+
+![The terminal app with a commit's details open under its row](docs/terminal.png)
+
+On that machine, with the [GitHub CLI](https://cli.github.com) logged in, run
+
+```sh
+case "$(uname -m)" in aarch64) arch=arm64 ;; *) arch=amd64 ;; esac
+mkdir -p ~/.local/bin
+gh release download --repo DevAccel-Labs/DAL-gitgraph --clobber \
+    --pattern "dal-gitgraph-tui-linux-$arch" --output ~/.local/bin/dal-gitgraph-tui
+chmod +x ~/.local/bin/dal-gitgraph-tui
+```
+
+Then run `dal-gitgraph-tui` inside a repository, or give it one or more paths. If the command isn't found, add `~/.local/bin` to your `PATH`. Press **?** for every key. The mouse works too: click a commit to open it, click a branch label for its menu, right-click for the commit menu, scroll with the wheel, and drag a scrollbar or the lower edge of the details to move it.
+
+- **y** and the Copy menu items use the clipboard of the terminal in front of you, if it allows that (OSC 52). T3 Code's terminal doesn't, so there the app shows the text: hold Shift, drag over it and copy it as usual.
+- Icons and rounded buttons appear by themselves in T3 Code, Ghostty, WezTerm and kitty. In another terminal whose font has [Nerd Font](https://www.nerdfonts.com) symbols, start with `--icons on`. Use `--icons off` for the plain look.
+- Without a browser on that machine, opening a pull request copies its link instead.
+- To compare two commits, open one, move to the other and press **x**.
+- Keep the file's name: the app updates itself only when it is called `dal-gitgraph-tui`. `dal-gitgraph-tui --self-update` updates it without opening it.
+- Its tabs and settings are separate from the desktop app's, in `~/.config/DAL-gitgraph-tui`.
+
 ### Updates
 
 DAL-gitgraph looks for a new version 15 seconds after it starts and then once an hour. When there is one, a button appears beside the tabs: **Update** downloads it, and **Restart to update** installs it and reopens your repositories. Settings shows your version, has a **Check for updates** button and lets you turn the automatic check off.
@@ -47,7 +72,7 @@ The releases are in a private repository, so updating uses the [GitHub CLI](http
 
 Every update is checked before it replaces anything. The app accepts only a newer version whose description carries a valid Ed25519 signature from the project's key, and whose file matches the signed size and SHA-256 checksum. On macOS and Windows it also starts the new version once to prove that it runs. If a step fails, the version you have stays in place.
 
-On macOS and Windows the app replaces itself. On Ubuntu, APT installs the package and your desktop asks for your password. Version 0.2.0 and earlier can't update themselves, so install 0.3.0 by hand.
+On macOS and Windows the app replaces itself. On Ubuntu, APT installs the package and your desktop asks for your password. The terminal app replaces its own file, and you start it again yourself. Version 0.2.0 and earlier can't update themselves, so install 0.3.0 by hand.
 
 ### Open a project
 
@@ -135,6 +160,12 @@ make ubuntu ARCH=arm64
 The Ubuntu 24.04 build image downloads the matching [Blood compiler](https://github.com/anomalyco/blood/releases/tag/v0.0.23) and [wgpu-native v29.0.1.1](https://github.com/gfx-rs/wgpu-native/releases/tag/v29.0.1.1) and verifies both downloads. The Clang 19 wrapper enables GNU-style inline assembly only for the pinned UI package’s Linux files that declare ELF library dependencies. The package includes its own renderer under `/usr/lib/dal-gitgraph`, with license notices in `/usr/share/doc/dal-gitgraph/copyright`.
 
 The build runs checks, lint and native tests. A second Ubuntu image installs the resulting Debian package, renders eight screens and opens live windows on Xvfb and Weston as an unprivileged user. It verifies the installed files and the renderer path. It also checks that Git state, refs and the saved session are unchanged. The package is exported to `dist/` only after these checks pass. The same installers were also tested on Ubuntu 26.04 LTS.
+
+The same build tests the terminal app, tries it in an image without desktop libraries and writes `dal-gitgraph-tui-linux-amd64` or `-arm64` to `dist/`.
+
+## Work on the terminal app
+
+`make tui` builds the terminal app for the computer you are on, macOS included, and opens it. `make tui-test` runs its checks and tests. Its screens are in `tui/`. Everything that draws nothing is shared with the desktop app in `app/`, and `scripts/tui.sh` gathers both before it runs the compiler.
 
 ## Build on Windows
 

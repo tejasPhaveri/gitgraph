@@ -1,7 +1,5 @@
 namespace dal_gitgraph
 
-const APP_NAME: str = "DAL-gitgraph"
-
 struct Launch {
     paths: Vec<str> = []
     select: u64 = 0

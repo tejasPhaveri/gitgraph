@@ -8,14 +8,16 @@ root=$(CDPATH='' cd "$(dirname "$0")/.." && pwd -P)
 cd "$root"
 arch=${1:?Choose amd64 or arm64.}
 old="dist/old/dal-gitgraph_0.0.1_$arch.deb"
-if [ ! -s "$old" ]; then
+old_tui="dist/old/dal-gitgraph-tui-linux-$arch"
+if [ ! -s "$old" ] || [ ! -s "$old_tui" ]; then
     mkdir -p .build
     stage=$(mktemp -d "$root/.build/old.XXXXXXXX")
-    cp -R app assets scripts Makefile .dockerignore "$stage/"
+    cp -R app tui assets scripts Makefile .dockerignore "$stage/"
     "$stage/scripts/version.sh" 0.0.1
     make -C "$stage" ubuntu ARCH="$arch"
     mkdir -p dist/old
     cp "$stage/dist/dal-gitgraph_0.0.1_$arch.deb" "$old"
+    cp "$stage/dist/dal-gitgraph-tui-linux-$arch" "$old_tui"
 fi
 if [ "${2:-}" = --old ]; then exit 0; fi
 version=$(jq -r .version dist/feed/update.json)
@@ -45,4 +47,25 @@ n=0
 until pgrep -f "^$exe" >/dev/null; do n=$((n+1)); [ "$n" -lt 100 ] || { echo "The new version did not open." >&2; exit 1; }; sleep 0.1; done
 "$exe" --self-update --update-feed /dist/feed | grep -q "is up to date"
 echo "Updated 0.0.1 to $version on $arch and reopened it."
+'
+
+# The release before the terminal app has no file for it.
+if [ ! -s "dist/feed/dal-gitgraph-tui-linux-$arch" ]; then echo 'This release has no terminal app.'; exit 0; fi
+docker run --rm --platform "linux/$arch" -v "$root/dist:/dist:ro" -e version="$version" -e arch="$arch" ubuntu:24.04 sh -euc '
+export HOME=/root
+mkdir -p /root/bin
+exe=/root/bin/dal-gitgraph-tui
+install -m 755 "/dist/old/dal-gitgraph-tui-linux-$arch" "$exe"
+expect() { test "$("$exe" --version)" = "DAL-gitgraph $1"; }
+expect 0.0.1
+cp -R /dist/feed /tmp/bad
+printf x >>"/tmp/bad/dal-gitgraph-tui-linux-$arch"
+if "$exe" --self-update --update-feed /tmp/bad 2>/tmp/error; then echo "Accepted a longer download." >&2; exit 1; fi
+expect 0.0.1
+echo "Refused a longer download: $(cat /tmp/error)"
+"$exe" --self-update --update-feed /dist/feed
+expect "$version"
+test -x "$exe" && test ! -e "$exe.new"
+"$exe" --self-update --update-feed /dist/feed | grep -q "is up to date"
+echo "Updated the terminal app from 0.0.1 to $version on $arch."
 '

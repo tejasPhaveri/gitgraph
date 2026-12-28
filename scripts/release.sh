@@ -13,7 +13,8 @@ export GH_REPO=DevAccel-Labs/DAL-gitgraph
 version=$(./scripts/version.sh)
 tag="v$version"
 packages="DAL-gitgraph-macOS-arm64.zip DAL-gitgraph-source.zip DAL-gitgraph-Windows-x64.exe
-DAL-gitgraph-Windows-x64-Setup.exe dal-gitgraph_${version}_amd64.deb dal-gitgraph_${version}_arm64.deb"
+DAL-gitgraph-Windows-x64-Setup.exe dal-gitgraph_${version}_amd64.deb dal-gitgraph_${version}_arm64.deb
+dal-gitgraph-tui-linux-amd64 dal-gitgraph-tui-linux-arm64"
 mode=${1:-}
 case "$mode" in
 --publish)
@@ -36,7 +37,7 @@ case "$mode" in
     check=$(mktemp -d)
     gh release download "$tag" --dir "$check"
     for name in $packages update.json update.json.sig SHA256SUMS.txt; do cmp "$name" "$check/$name"; done
-    test "$(ls "$check" | wc -l)" -eq 9
+    test "$(ls "$check" | wc -l)" -eq 11
     echo "Draft $tag matches what was signed."
     exit 0 ;;
 --sign) for name in $packages; do test -s "dist/$name" || { echo "dist/$name is missing." >&2; exit 1; }; done ;;
@@ -51,6 +52,8 @@ trap 'rm -rf "$stage"' EXIT
 payloads="macos-arm64 DAL-gitgraph-macOS-arm64.zip
 linux-amd64 dal-gitgraph_${version}_amd64.deb
 linux-arm64 dal-gitgraph_${version}_arm64.deb
+linux-amd64-tui dal-gitgraph-tui-linux-amd64
+linux-arm64-tui dal-gitgraph-tui-linux-arm64
 windows-x64 DAL-gitgraph-Windows-x64.exe"
 printf '%s\n' "$payloads" | while read -r system name; do
     if [ "$mode" = --local ] && [ ! -e "dist/$name" ]; then continue; fi

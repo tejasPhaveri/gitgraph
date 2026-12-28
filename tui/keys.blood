@@ -1,0 +1,417 @@
+namespace dal_gitgraph
+
+fn chosen(mut x: Screen, i: u64) {
+    if x.s.panel == Panel.None {
+        let p = x.s.projects[x.s.active]
+        let tree = file_tree(p.detail.files)
+        x.pane = .Files
+        if i >= tree.len() { return }
+        x.file = i
+        if tree[i].file is .Some(k) { respond(mut x.s, .HistoryFile(p.detail.files[k].clone())) }
+        return
+    }
+    x.pick = i
+    let msg: Option<Msg> = .None
+    match x.s.panel {
+        .Branches | .Authors => { let list = choices(x.s); if i < list.len() { msg = .Some(list[i].msg.clone()) } }
+        .Projects => { let list = project_rows(x.s); if i < list.len() { msg = .Some(list[i].msg.clone()) } }
+        _ => { let list = menu_items(x.s); if i < list.len() && !list[i].title.is_empty() { msg = .Some(list[i].msg.clone()) } }
+    }
+    if msg is .Some(m) { act_on(mut x, .Do(m.clone())) }
+}
+
+fn act_on(mut x: Screen, move act: Act) {
+    match move act {
+        .Do(msg) => match move msg {
+            // A terminal has no folder picker, so choose by path or from the recent ones.
+            .Choose => respond(mut x.s, .Show(.Projects))
+            other => {
+                let again = other is .Checkout(_)
+                respond(mut x.s, move other)
+                if again && x.s.panel == Panel.BranchMenu { x.s.panel = .None }
+            }
+        }
+        .Row(i) => {
+            let p = x.s.projects[x.s.active]
+            if p.shows(i) is .Some(oid) {
+                x.cursor = oid.clone()
+                x.pane = .Graph
+                x.reveal = true
+                respond(mut x.s, .Select(oid))
+            }
+        }
+        .Load => respond(mut x.s, .More)
+        .Pane(pane) => x.pane = pane
+        .Type(f) => {
+            if f == Field.Search { x.query_open = true }
+            let list = stops(x.s)
+            for i in 0..list.len() { if list[i] is .Edit(g) { if g == f { x.stop = i } } }
+            if f == Field.Base { x.needle = "" }
+        }
+        .Press(i) => {
+            x.stop = i
+            let list = stops(x.s)
+            if i < list.len() { if list[i] is .Button { title: _, msg, danger: _ } { respond(mut x.s, msg.clone()) } }
+        }
+        .Pick(i) => chosen(mut x, i)
+        .Label(forward) => {
+            let list = sibling_labels(x)
+            for i in 0..list.len() {
+                if list[i] != x.s.selected_ref { continue }
+                x.s.selected_ref = list[(i + if forward { 1 } else { list.len() - 1 }) % list.len()]
+                x.pick = 0
+                return
+            }
+        }
+        .UnfoldBar(row) => if row < x.sheet.rows.len() {
+            let r = x.sheet.rows[row]
+            respond(mut x.s, .Reveal(Opening { at: r.at, top: r.hidden }))
+        }
+        .Turn(forward) => next_file(mut x, forward)
+        .Wake | .Second | .Beat | .Quit => {}
+    }
+}
+
+/// `by` steps up or down, staying on the list.
+fn shifted(at: u64, by: i64, count: u64) -> u64 {
+    if count == 0 { return 0 }
+    std.num.clamp(at.to_i64() + by, 0i64, count.to_i64() - 1).to_u64()
+}
+
+/// Where the arrow, page and end keys lead, as a number of lines.
+fn travel(code: u32, page: u64) -> Option<i64> {
+    if code == terminal.KEY_UP { .Some(-1) }
+    else if code == terminal.KEY_DOWN { .Some(1) }
+    else if code == terminal.KEY_PAGE_UP { .Some(-page.to_i64()) }
+    else if code == terminal.KEY_PAGE_DOWN { .Some(page.to_i64()) }
+    else if code == terminal.KEY_HOME { .Some(-1000000000) }
+    else if code == terminal.KEY_END { .Some(1000000000) }
+    else { .None }
+}
+
+/// The same, with the letters that move where nothing is being typed.
+priv fn letters(code: u32, page: u64) -> Option<i64> {
+    if code == 'j' { .Some(1) } else if code == 'k' { .Some(-1) }
+    else if code == 'g' { .Some(-1000000000) } else if code == 'G' { .Some(1000000000) }
+    else if code == ' ' { .Some(page.to_i64()) } else { travel(code, page) }
+}
+
+fn move_cursor(mut x: Screen, by: i64) {
+    let p = x.s.projects[x.s.active]
+    if p.shows(shifted(x.cursor_index(), by, p.count())) is .Some(oid) { x.cursor = oid }
+    x.reveal = true
+}
+
+fn wheel(mut x: Screen, down: bool, col: u64, row: u64) {
+    let by: i64 = if down { 3 } else { -3 }
+    if x.s.panel == Panel.Patch { x.diff_top = shifted(x.diff_top, by, x.patch_end() + 1); return }
+    if x.s.panel == Panel.Branches || x.s.panel == Panel.Authors {
+        let n = choices(x.s).len()
+        let h = x.pick_height()
+        x.pick_top = shifted(x.pick_top, by, if n > h { n - h + 1 } else { 1 })
+        return
+    }
+    if x.s.panel != Panel.None { scroll_message(mut x, by); return }
+    if !x.project() { return }
+    let plan = x.plan()
+    if row >= x.head_lines() {
+        if plan.at(x.top + row - x.head_lines()) is .Details(_) {
+            // The half under the pointer scrolls while it has more to show.
+            let c = x.cols()
+            let body = plan.body()
+            let p = x.s.projects[x.s.active]
+            if col < c.graph + x.card().0 + 2 {
+                let n = facts(p, x.facts_width()).len()
+                if n > body { x.facts_top = shifted(x.facts_top, by, n - body + 1); return }
+            } else {
+                let n = file_tree(p.detail.files).len()
+                if n > body { if x.pane == Pane.Files { x.pane = .Graph }; x.files_top = shifted(x.files_top, by, n - body + 1); return }
+            }
+        }
+    }
+    let total = plan.total()
+    let h = x.list_height()
+    x.top = shifted(x.top, by, if total > h { total - h + 1 } else { 1 })
+}
+
+priv fn scroll_message(mut x: Screen, by: i64) {
+    let lines = if x.s.panel == Panel.Help { KEYS_HELP.len() } else if x.s.panel == Panel.Error { x.s.error.len() / 40 + x.s.error.lines().len() } else { 1 }
+    x.message_top = shifted(x.message_top, by, lines)
+}
+
+/// Typing in a field. Returns false for keys that mean something else there.
+priv fn type_key(mut x: Screen, f: Field, code: u32, mods: u8, kind: u8) -> bool {
+    let i = editor(mut x, f)
+    let done = x.editors[i].input.handle_key(tui.KeyEvent { code, mods, kind })
+    if done == tui.InputAction.Changed { typed(mut x, f, i); return true }
+    // A cursor that only moved still needs a new frame, and Enter and Escape are for the caller.
+    done == tui.InputAction.None && code != terminal.KEY_UP && code != terminal.KEY_DOWN && code != terminal.KEY_TAB
+}
+
+priv fn typed(mut x: Screen, f: Field, i: u64) {
+    let text = x.editors[i].input.text()
+    if f == Field.Base { x.needle = text.clone() }
+    if f == Field.Filter { x.pick = 0; x.pick_top = 0 }
+    if f == Field.Search { x.top = 0 }
+    respond(mut x.s, .Input(f, text))
+}
+
+fn paste(mut x: Screen, text: str) {
+    let .Some(f) = x.typing() else { return }
+    let i = editor(mut x, f)
+    if x.editors[i].input.paste(text) { typed(mut x, f, i) }
+}
+
+fn next_stop(mut x: Screen, forward: bool) {
+    let n = stops(x.s).len()
+    if n == 0 { return }
+    x.stop = if forward { (x.stop + 1) % n } else { (x.stop + n - 1) % n }
+}
+
+/// Returns true when the app should close.
+fn key(mut x: Screen, code: u32, mods: u8, kind: u8) -> bool {
+    if kind == terminal.KEY_RELEASE { return false }
+    if (mods & terminal.MOD_CTRL) != 0 && (code == 'c' || code == 'C') { return true }
+    if x.typing() is .Some(f) { if type_key(mut x, f, code, mods, kind) { return false } }
+    let plain = (mods & (terminal.MOD_CTRL | terminal.MOD_ALT | terminal.MOD_SUPER)) == 0
+    if x.s.panel != Panel.None { panel_key(mut x, code, mods, plain); return false }
+    if code == terminal.KEY_ESCAPE {
+        if x.pane != Pane.Graph { x.pane = .Graph } else { respond(mut x.s, .Escape) }
+        return false
+    }
+    if x.query_open {
+        if code == terminal.KEY_ENTER {
+            // Keep the results and give the keys back to the list.
+            x.query_open = false
+            if x.s.projects[x.s.active].search.trim().is_empty() { respond(mut x.s, .ClearSearch) }
+            return false
+        }
+        if code == terminal.KEY_UP { move_cursor(mut x, -1) }
+        if code == terminal.KEY_DOWN { move_cursor(mut x, 1) }
+        return false
+    }
+    if !plain { return false }
+    match code {
+        'q' => return true
+        '?' => { respond(mut x.s, .Show(.Help)); return false }
+        'o' => { respond(mut x.s, .Show(.Projects)); return false }
+        'u' => { if x.s.updater.action().is_some() { respond(mut x.s, .NextUpdateStep) }; return false }
+        'w' => { if !x.s.projects.is_empty() { respond(mut x.s, .CloseCurrent) }; return false }
+        'r' => { respond(mut x.s, .Refresh); return false }
+        ']' | '[' => { if !x.s.projects.is_empty() { respond(mut x.s, .NextTab(code == ']')) }; return false }
+        _ => {}
+    }
+    if x.project() { history_key(mut x, code) }
+    false
+}
+
+priv fn history_key(mut x: Screen, code: u32) {
+    let open = !x.s.projects[x.s.active].detail.oid.is_empty()
+    if code == terminal.KEY_TAB && open {
+        x.pane = match x.pane { .Graph => .Files, .Files => .Facts, .Facts => .Graph }
+        return
+    }
+    let page = std.num.max(1u64, x.list_height() - 1)
+    if letters(code, page) is .Some(by) {
+        match x.pane {
+            .Graph => move_cursor(mut x, by)
+            .Files => x.file = shifted(x.file, by, file_tree(x.s.projects[x.s.active].detail.files).len())
+            .Facts => x.facts_top = shifted(x.facts_top, by, facts(x.s.projects[x.s.active], x.facts_width()).len())
+        }
+        return
+    }
+    let at = x.cursor.clone()
+    let line = x.head_lines() + x.plan().line_of(x.cursor_index()) + 1
+    let row = if line > x.top { line - x.top } else { x.head_lines() }
+    let spot = Spot { x: x.cols().graph.to_f32() + 2.0, y: row.to_f32() }
+    if code == terminal.KEY_ENTER {
+        if x.pane == Pane.Files { chosen(mut x, x.file) } else if !at.is_empty() { respond(mut x.s, .Select(at)) }
+        return
+    }
+    match code {
+        'm' => if !at.is_empty() { respond(mut x.s, .CommitMenu(at, spot)) }
+        'x' => if !at.is_empty() { respond(mut x.s, .CompareWith(at)) }
+        'y' => if !at.is_empty() { respond(mut x.s, .Copy(at)) }
+        'b' => {
+            let p = x.s.projects[x.s.active]
+            let names: Vec<u64> = []
+            if p.searching() { for c in p.found { if c.oid == at { names = c.labels.clone() } } }
+            else { for c in p.repo.log { if c.oid == at { names = c.labels.clone() } } }
+            if names.is_empty() { x.s.note = "No branch or tag on this commit" } else { respond(mut x.s, .BranchMenu(names[0], spot)) }
+        }
+        '/' => respond(mut x.s, .FocusSearch)
+        'B' => respond(mut x.s, .Drop(.Branches, Spot { x: 1.0, y: x.menu_row() }))
+        'A' => respond(mut x.s, .Drop(.Authors, Spot { x: (std.text.str_width(tools(x).refs) + 4).to_f32(), y: x.menu_row() }))
+        'C' => respond(mut x.s, .Drop(.ColumnMenu, Spot { x: 2.0, y: x.head_lines().to_f32() }))
+        'h' => respond(mut x.s, .ToggleRemotes)
+        'L' => if x.plan().more { respond(mut x.s, .More) }
+        'c' => respond(mut x.s, .Start(.Create, "HEAD"))
+        'p' => if x.s.projects[x.s.active].repo.branch.is_empty() { x.s.note = "Check out a branch to push" } else { respond(mut x.s, .Start(.Push, "")) }
+        'f' => respond(mut x.s, .Run(.Fetch))
+        's' => respond(mut x.s, .Show(.Settings))
+        _ => {}
+    }
+}
+
+priv fn panel_key(mut x: Screen, code: u32, mods: u8, plain: bool) {
+    if code == terminal.KEY_ESCAPE { respond(mut x.s, .Escape); return }
+    let page = std.num.max(1u64, x.pick_height() - 1)
+    match x.s.panel {
+        .Patch => { if plain { patch_key(mut x, code) }; return }
+        .Help => { if code == 'q' || code == '?' { respond(mut x.s, .Escape) } else { scroll_message(mut x, letters(code, 10) ?? 0) }; return }
+        .Branches | .Authors | .Projects => {
+            let n = if x.s.panel == Panel.Projects { project_rows(x.s).len() } else { choices(x.s).len() }
+            if travel(code, page) is .Some(by) {
+                x.pick = shifted(x.pick, by, n)
+                x.pick_top = follow_bar(x.pick, x.pick_top, x.pick_height())
+            } else if code == terminal.KEY_ENTER {
+                if x.s.panel == Panel.Projects && !x.s.location.trim().is_empty() { respond(mut x.s, .OpenLocation) } else { chosen(mut x, x.pick) }
+            }
+            return
+        }
+        .BranchMenu | .CommitMenu | .ColumnMenu => {
+            let list = menu_items(x.s)
+            if letters(code, page) is .Some(by) {
+                // Step over the dividers.
+                let to = shifted(x.pick, by, list.len())
+                if to < list.len() && list[to].title.is_empty() { to = shifted(to, if by > 0 { 1 } else { -1 }, list.len()) }
+                x.pick = to
+            } else if code == terminal.KEY_ENTER { chosen(mut x, x.pick) }
+            else if x.s.panel == Panel.BranchMenu && (code == terminal.KEY_LEFT || code == terminal.KEY_RIGHT) { act_on(mut x, .Label(code == terminal.KEY_RIGHT)) }
+            else if code == 'q' { respond(mut x.s, .Escape) }
+            return
+        }
+        _ => {}
+    }
+    let list = stops(x.s)
+    if code == terminal.KEY_TAB { next_stop(mut x, (mods & terminal.MOD_SHIFT) == 0); return }
+    if code == terminal.KEY_LEFT || code == terminal.KEY_RIGHT {
+        if x.typing().is_none() { next_stop(mut x, code == terminal.KEY_RIGHT) }
+        return
+    }
+    if code == terminal.KEY_UP || code == terminal.KEY_DOWN {
+        arrow(mut x, code == terminal.KEY_DOWN)
+        return
+    }
+    if code != terminal.KEY_ENTER || x.stop >= list.len() { return }
+    if list[x.stop] is .Button { title: _, msg, danger: _ } { respond(mut x.s, msg.clone()); return }
+    // Enter in a field sends the form, or moves on while something is still missing.
+    let form = x.s.panel == Panel.Form
+    respond(mut x.s, if form { .Submit } else { .SaveSettings })
+    if form && x.s.panel == Panel.Form { next_stop(mut x, true) }
+}
+
+/// Up and down choose between the options in a dialog, or move between its controls.
+priv fn arrow(mut x: Screen, down: bool) {
+    if x.s.panel == Panel.Error { scroll_message(mut x, if down { 1 } else { -1 }); return }
+    if x.typing() == .Some(Field.Base) {
+        let names = suggestions(x)
+        if !names.is_empty() {
+            let at: u64 = if down { 0 } else { names.len() - 1 }
+            for i in 0..names.len() { if names[i] == x.s.base { at = (i + if down { 1 } else { names.len() - 1 }) % names.len() } }
+            respond(mut x.s, .Input(.Base, names[at].clone()))
+            return
+        }
+    }
+    let verb = x.s.draft.verb
+    if x.s.panel == Panel.Form && verb == Verb.Reset {
+        let order = [Keep.Soft, .Mixed, .Hard]
+        for i in 0..3u64 { if order[i] == x.s.draft.keep { respond(mut x.s, .KeepChanges(order[(i + if down { 1 } else { 2 }) % 3])); return } }
+    }
+    if x.s.panel == Panel.Form && verb == Verb.Push {
+        let names = x.s.projects[x.s.active].repo.remotes.clone()
+        for i in 0..names.len() {
+            if names[i] == x.s.draft.target { respond(mut x.s, .Remote(names[(i + if down { 1 } else { names.len() - 1 }) % names.len()].clone())); return }
+        }
+    }
+    next_stop(mut x, down)
+}
+
+priv fn patch_key(mut x: Screen, code: u32) {
+    let page = std.num.max(1u64, x.patch_height() - 1)
+    if letters(code, page) is .Some(by) { x.diff_top = shifted(x.diff_top, by, x.patch_end() + 1); return }
+    if code == terminal.KEY_LEFT || code == terminal.KEY_RIGHT { next_file(mut x, code == terminal.KEY_RIGHT); return }
+    match code {
+        'q' => respond(mut x.s, .Escape)
+        'v' => respond(mut x.s, .SplitDiff(!x.s.split_diff))
+        'z' => respond(mut x.s, .Wrap)
+        'a' => respond(mut x.s, .WholeFiles)
+        'y' => respond(mut x.s, .CopyPatch)
+        'e' => {
+            // Open the first hidden block on screen.
+            for k in x.diff_top..std.num.min(x.sheet.strips.len(), x.diff_top + x.patch_height()) {
+                let row = x.sheet.strips[k].row
+                if x.sheet.rows[row].hidden > 0 { act_on(mut x, .UnfoldBar(row)); return }
+            }
+        }
+        _ => {}
+    }
+}
+
+priv fn next_file(mut x: Screen, forward: bool) {
+    let p = x.s.projects[x.s.active]
+    let files = p.detail.files
+    for i in 0..files.len() {
+        if files[i].path != p.patch.file.path { continue }
+        let to = if forward { i + 1 } else if i > 0 { i - 1 } else { files.len() }
+        if to < files.len() {
+            let tree = file_tree(files)
+            for k in 0..tree.len() { if tree[k].file == .Some(to) { x.file = k } }
+            respond(mut x.s, .HistoryFile(files[to].clone()))
+        }
+        return
+    }
+}
+
+/// Returns true when the app should close.
+fn hear_event(mut x: Screen, ev: terminal.Event, rx: [u8]) -> bool {
+    match ev {
+        .Key { code, mods, kind, .. } => return key(mut x, code, mods, kind)
+        .Paste { span } => paste(mut x, std.text.from_utf8_lossy(rx[span.off.to_u64()..span.off.to_u64() + span.len.to_u64()]))
+        .Mouse { kind, button, col, row, .. } => {
+            if kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN {
+                wheel(mut x, kind == terminal.MOUSE_SCROLL_DOWN, col.to_u64(), row.to_u64())
+            } else if kind == terminal.MOUSE_PRESS && button == 2 { right_click(mut x, col.to_u64(), row.to_u64()) }
+            else if kind == terminal.MOUSE_PRESS && button == 0 { take_hold(mut x, col.to_u64(), row.to_u64()); drag(mut x, row.to_u64()) }
+            else if kind == terminal.MOUSE_DRAG { drag(mut x, row.to_u64()) }
+            else if kind == terminal.MOUSE_RELEASE { x.grab = .None }
+        }
+        _ => {}
+    }
+    false
+}
+
+/// A press on a scrollbar or on the card's lower edge holds it until the button is let go.
+priv fn take_hold(mut x: Screen, col: u64, row: u64) {
+    x.grab = .None
+    if x.s.panel == Panel.Patch { if col + 1 >= x.width && row >= 1 && row <= x.patch_height() { x.grab = .Diff }; return }
+    if x.s.panel != Panel.None || !x.project() || row < x.head_lines() || row >= x.head_lines() + x.list_height() { return }
+    let plan = x.plan()
+    if col + 1 >= x.width { if plan.total() > x.list_height() { x.grab = .List }; return }
+    if plan.at(x.top + row - x.head_lines()) is .Details(j) { if j + 1 == plan.details && col >= x.cols().graph { x.grab = .Edge } }
+}
+
+priv fn drag(mut x: Screen, row: u64) {
+    match x.grab {
+        .None => {}
+        .Diff => x.diff_top = dragged(x.sheet.strips.len(), x.patch_height(), less(row, 1))
+        .List => x.top = dragged(x.plan().total(), x.list_height(), less(row, x.head_lines()))
+        .Edge => {
+            let plan = x.plan()
+            let line = x.top + less(row, x.head_lines())
+            let first = if plan.open is .Some(i) { i + 1 } else { plan.count }
+            x.tall = .Some(std.num.max(5u64, less(line + 1, first)))
+        }
+    }
+}
+
+priv fn right_click(mut x: Screen, col: u64, row: u64) {
+    if x.s.panel.floats() { respond(mut x.s, .Escape); return }
+    if x.s.panel != Panel.None || !x.project() || row < x.head_lines() { return }
+    if x.plan().at(x.top + row - x.head_lines()) is .Commit(i) {
+        if x.s.projects[x.s.active].shows(i) is .Some(oid) {
+            x.cursor = oid.clone()
+            respond(mut x.s, .CommitMenu(oid, Spot { x: col.to_f32(), y: (row + 1).to_f32() }))
+        }
+    }
+}

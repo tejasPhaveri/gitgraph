@@ -4,6 +4,9 @@
 !app/package.lock
 !app/native/
 !app/native/*
+!tui/
+!tui/*.blood
+!tui/package.lock
 !scripts/
 !scripts/blood
 !scripts/*.sh

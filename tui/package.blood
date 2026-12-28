@@ -1,0 +1,10 @@
+/// The terminal app. scripts/tui.sh adds the files it shares with the window app.
+Package {
+    name: "DAL-gitgraph-tui"
+    version: "0.4.0"
+    toolchain: "0.0.23"
+    entry: "dal_gitgraph.main"
+    deps: [Dep { name: "tui", source: .Blood, caps: [.Env], allow_ffi: true }]
+    grants: [Grant { via: ["tui", "terminal"], caps: [.Env], allow_ffi: true }]
+    ffi: Ffi {}
+}

@@ -2,41 +2,6 @@ namespace dal_gitgraph
 
 const DETAILS: f32 = 250.0
 
-fn status_color(code: str) -> u32 {
-    match code { "A" | "?" | "C" => GREEN, "R" => BLUE, "D" | "U" => RED, _ => GOLD }
-}
-
-/// One line of the file tree: a folder, or the file at `index`.
-struct Leaf { name: str, depth: u64, file: Option<u64> = .None }
-
-/// Files arrive sorted by path, so each folder's files are together. A folder
-/// whose files all sit in one subfolder shares a line with it.
-fn file_tree(files: Vec<Change>) -> Vec<Leaf> {
-    let rows: Vec<Leaf> = []
-    let open: Vec<str> = []
-    for i in 0..files.len() {
-        let path = files[i].path
-        while !open.is_empty() && !path.starts_with(open[open.len() - 1]) { let _ = open.try_pop() }
-        loop {
-            let from = if open.is_empty() { 0u64 } else { open[open.len() - 1].len() }
-            let at = path.find_from("/", from) ?? path.len()
-            if at == path.len() { break }
-            let end = at + 1
-            loop {
-                let last = i
-                while last + 1 < files.len() && files[last + 1].path.starts_with(path[0..end]) { last += 1 }
-                let next = path.find_from("/", end) ?? path.len()
-                if next == path.len() || !files[last].path.starts_with(path[0..next + 1]) { break }
-                end = next + 1
-            }
-            rows.push(Leaf { name: path[from..end - 1].clone(), depth: open.len() })
-            open.push(path[0..end].clone())
-        }
-        rows.push(Leaf { name: filename(path), depth: open.len(), file: .Some(i) })
-    }
-    rows
-}
-
 priv fn fact(mut v: ui.View<Msg>, key: str, title: str, body: |mut ui.View<Msg>| -> ()) {
     v.row(key, ui.Box { h: .Fixed(18.0), align: .Center, gap: 4.0 }) { mut v =>
         label(mut v, "title", title, TEXT, 13.0, ui.FACE_SEMIBOLD)

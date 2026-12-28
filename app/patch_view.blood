@@ -7,9 +7,6 @@ const CODE_LINE: f32 = 18.0
 const PAGE_WEIGHT: u64 = 3000
 const REVEAL: u64 = 20
 
-@derive(Copy)
-struct DiffLook { split: bool = false, wrap: bool = true, whole: bool = false, width: f32 = 0.0 }
-
 fn code_font(size: f32 = 13.0) -> ui.Font {
     let font = ui.Font.sized(size, if std.os.target() is .MacOs { CODE_FACE } else { ui.FACE_MONO })
     font.line_height = CODE_LINE
@@ -19,72 +16,6 @@ fn code_font(size: f32 = 13.0) -> ui.Font {
 
 priv fn code_style(mut v: ui.View<Msg>, rgb: u32) -> ui.StyleId {
     v.style(ui.Style { color: .Some(color(rgb)), font: code_font() })
-}
-
-/// A rewritten line is tinted and its changed characters stand out. A line with no
-/// counterpart is new or gone as a whole.
-priv fn line_bg(line: Line) -> u32 {
-    match line.kind {
-        .Add => if line.pair.is_some() { 0x1b3a2b } else { 0x215c40 }
-        .Remove => if line.pair.is_some() { 0x43222a } else { 0x6e2b36 }
-        _ => BG
-    }
-}
-
-priv fn mark_bg(kind: LineKind) -> u32 { if kind == LineKind.Add { 0x2a7a54 } else { 0x92384a } }
-
-/// Columns a character takes. East Asian characters and emoji take two.
-priv fn columns_of(n: u32) -> u64 {
-    if (n >= 0x300 && n <= 0x36f) || n == 0x200d || (n >= 0xfe00 && n <= 0xfe0f) { 0 }
-    else if (n >= 0x1100 && n <= 0x115f) || (n >= 0x2e80 && n <= 0xd7a3) || (n >= 0xf900 && n <= 0xfaff)
-        || (n >= 0xff00 && n <= 0xff60) || n >= 0x1f000 { 2 }
-    else { 1 }
-}
-
-/// The character at `i`, and how many bytes it takes.
-priv fn character(text: str, i: u64) -> (u32, u64) {
-    let b = text.byte(i).to_u32()
-    let size: u64 = if b < 0x80 { 1 } else if b < 0xe0 { 2 } else if b < 0xf0 { 3 } else { 4 }
-    if size == 1 || i + size > text.len() { return (b, 1) }
-    let n = if size == 2 { b & 0x1f } else if size == 3 { b & 0x0f } else { b & 0x07 }
-    for k in 1..size { n = (n << 6) | (text.byte(i + k).to_u32() & 0x3f) }
-    (n, size)
-}
-
-struct Folded { rows: Vec<Span>, indent: u64 = 0 }
-
-/// Break a line where an editor would: after a space, a slash or a comma. Later rows
-/// keep the line's own indent.
-fn fold(text: str, columns: u64, wrap: bool) -> Folded {
-    let limit = std.num.max(columns, 8u64)
-    let indent: u64 = 0
-    while indent < text.len() && text.byte(indent) == 32 { indent += 1 }
-    let out = Folded { rows: [], indent: if wrap { std.num.min(indent, limit / 2) } else { 0u64 } }
-    let from: u64 = 0
-    let used: u64 = 0
-    let stop: u64 = 0
-    let after_stop: u64 = 0
-    let i: u64 = 0
-    while i < text.len() {
-        let (c, size) = character(text, i)
-        let wide = columns_of(c)
-        let room = if out.rows.is_empty() { limit } else { limit - out.indent }
-        if wide > 0 && used + wide > room && !(wrap && c == 32) {
-            if !wrap { break }
-            let cut = if stop > from { stop } else { i }
-            out.rows.push(Span { from, to: cut })
-            used = if stop > from { used - after_stop } else { 0u64 }
-            from = cut
-        }
-        used += wide
-        i += size
-        if c == 32 || c == 47 || c == 44 || c == 59 {
-            // Leading spaces are the indent, not a place to break.
-            if i > indent { stop = i; after_stop = used }
-        }
-    }
-    out.rows.push(Span { from, to: i })
-    out
 }
 
 /// Draw the text of one line. Each row is a run of pieces, which a fixed-width font keeps
@@ -100,25 +31,12 @@ priv fn code(mut v: ui.View<Msg>, line: Line, folded: Folded, syntax: Syntax) {
             let r = folded.rows[k]
             v.row_ix(k, ui.Box { h: .Fixed(CODE_LINE) }) { mut v =>
                 if k > 0 && !hang.is_empty() { v.text("hang", hang, code_style(mut v, ink)) }
-                let at = r.from
-                while at < r.to {
-                    let end = r.to
-                    let rgb = ink
-                    let marked = false
-                    for m in line.marks {
-                        if at >= m.from && at < m.to { marked = true; end = std.num.min(end, m.to) }
-                        else if m.from > at { end = std.num.min(end, m.from) }
-                    }
-                    for c in inks {
-                        if at >= c.from && at < c.to { rgb = c.rgb; end = std.num.min(end, c.to) }
-                        else if c.from > at { end = std.num.min(end, c.from) }
-                    }
-                    if marked {
-                        v.row("m$at", ui.Box { w: .Hug, h: .Fill, style: surface(mut v, mark_bg(line.kind)) }) { mut v =>
-                            v.text("text", line.text[at..end], code_style(mut v, rgb))
+                for p in code_pieces(line, r, inks, ink) {
+                    if p.marked {
+                        v.row("m${p.from}", ui.Box { w: .Hug, h: .Fill, style: surface(mut v, mark_bg(line.kind)) }) { mut v =>
+                            v.text("text", line.text[p.from..p.to], code_style(mut v, p.rgb))
                         }
-                    } else { v.text("p$at", line.text[at..end], code_style(mut v, rgb)) }
-                    at = end
+                    } else { v.text("p${p.from}", line.text[p.from..p.to], code_style(mut v, p.rgb)) }
                 }
                 if !cut.is_empty() { v.text("cut", cut, code_style(mut v, MUTED)) }
             }

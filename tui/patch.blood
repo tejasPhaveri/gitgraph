@@ -1,0 +1,209 @@
+namespace dal_gitgraph
+
+/// One line on screen: a row of the diff, and which of its wrapped lines this is.
+@derive(Copy, Eq)
+struct Strip { row: u64, part: u64 }
+
+/// The open diff cut to the window. It is made again only when `key` changes.
+struct Sheet { key: str = "", rows: Vec<Row> = [], strips: Vec<Strip> = [], numbers: u64 = 4, columns: u64 = 80 }
+
+fn State.look(s: State) -> DiffLook { DiffLook { split: s.split_diff, wrap: !s.no_wrap, whole: s.whole_files } }
+
+fn lay_out_patch(mut x: Screen) {
+    if x.s.projects.is_empty() { return }
+    let p = x.s.projects[x.s.active]
+    let look = x.s.look()
+    let key = "${p.patch.file.path} ${p.detail.oid} ${p.detail.base} ${p.patch.lines.len()} ${x.width} ${look.split} ${look.wrap} ${look.whole}"
+    for o in p.opened { key.push(" ${o.at}.${o.top}.${o.bottom}") }
+    if key == x.sheet.key { return }
+    let lines = p.patch.lines
+    let high: u64 = 0
+    for line in lines { high = std.num.max(high, std.num.max(line.old, line.new)) }
+    let numbers = std.num.max("$high".len(), 3u64) + 1
+    let width = std.num.max(less(x.width, 1), 30u64)
+    let columns = if look.split { (width - 1) / 2 - numbers - 3 } else { width - numbers * 2 - 3 }
+    let sheet = Sheet { key, rows: diff_rows(lines, look, p.opened), numbers, columns }
+    for i in 0..sheet.rows.len() {
+        let r = sheet.rows[i]
+        let tall: u64 = 1
+        if r.hidden == 0 {
+            for at in [r.left, r.right] { if at is .Some(k) { tall = std.num.max(tall, fold(lines[k].text, columns, look.wrap).rows.len()) } }
+        }
+        for part in 0..tall { sheet.strips.push(Strip { row: i, part }) }
+    }
+    x.sheet = move sheet
+}
+
+fn Screen.patch_height(x: Screen) -> u64 { if x.height > 3 { x.height - 2 } else { 1 } }
+
+fn Screen.patch_end(x: Screen) -> u64 {
+    let n = x.sheet.strips.len()
+    let h = x.patch_height()
+    if n > h { n - h } else { 0 }
+}
+
+priv fn code_part(line: Line, part: u64, x: Screen, syntax: Syntax, old: bool, new: bool, width: tui.Sizing, mut v: tui.View<Act>) {
+    let folded = fold(line.text, x.sheet.columns, !x.s.no_wrap)
+    let bg = line_bg(line)
+    let n = x.sheet.numbers
+    v.row(tui.Box { width, height: cells(1), background: hue(bg), clip: true }) { mut v =>
+        if part >= folded.rows.len() { return }
+        v.rich(.{ height: cells(1), background: hue(bg) }) { mut v =>
+            let bright = if line.kind == LineKind.Same { MUTED } else { TEXT }
+            if old { v.span(numeral(if part == 0 { line.old } else { 0 }, n), .{ foreground: hue(bright) }) }
+            if new { v.span(numeral(if part == 0 { line.new } else { 0 }, n), .{ foreground: hue(bright) }) }
+            match line.kind {
+                .Add => v.span(" + ", .{ foreground: hue(0x8fdcb0) })
+                .Remove => v.span(" − ", .{ foreground: hue(0xf2a3ad) })
+                _ => v.span("   ")
+            }
+            if part > 0 { v.span(" ".repeat(folded.indent)) }
+            for p in code_pieces(line, folded.rows[part], line_inks(line.text, syntax), if line.kind == LineKind.Info { MUTED } else { TEXT }) {
+                let text = line.text[p.from..p.to].clone()
+                if terminal.has_term_hazard(text) { text = terminal.sanitize(text) }
+                v.span(text, .{ foreground: hue(p.rgb), background: if p.marked { hue(mark_bg(line.kind)) } else { hue(bg) } })
+            }
+            if part + 1 == folded.rows.len() && folded.rows[part].to < line.text.len() { v.span("…", .{ foreground: hue(MUTED) }) }
+        }
+    }
+}
+
+priv fn numeral(n: u64, width: u64) -> str {
+    let text = if n == 0 { "" } else { "$n" }
+    "${" ".repeat(width - std.num.min(width, text.len()))}$text"
+}
+
+priv fn hidden_line(p: Project, r: Row, index: u64, prose: bool, mut v: tui.View<Act>) {
+    let lines = p.patch.lines
+    let from = r.left ?? 0
+    // Git left these out of a very long file, so there is nothing to open.
+    let closed = lines[from].kind == LineKind.Header
+    let section = if closed { lines[from].text.clone() } else { section_before(lines, from + r.hidden, prose) }
+    v.row(tui.Box { width: .Fill, height: cells(1), background: hue(0x2a2a2a), hover_background: hue(if closed { 0x2a2a2a } else { 0x3a3a3a }), clip: true }) { mut v =>
+        if !closed { v.on_click(.UnfoldBar(index)) }
+        ink(mut v, "  ${if closed { " " } else { "↕" }} ${r.hidden} hidden line${if r.hidden == 1 { "" } else { "s" }}   ", SOFT)
+        ink(mut v, safe(section), MUTED)
+    }
+}
+
+/// Where this file stands among the commit's files, counted from one.
+priv fn file_place(p: Project) -> (u64, u64) {
+    let files = p.detail.files
+    for i in 0..files.len() { if files[i].path == p.patch.file.path { return (i + 1, files.len()) } }
+    (0, files.len())
+}
+
+/// The colour of the change that a cell of the scrollbar stands for, if there is one.
+priv fn change_marks(p: Project, sheet: Sheet, height: u64) -> Vec<u32> {
+    let marks: Vec<u32> = Vec.filled(height, 0u32)
+    let n = sheet.strips.len()
+    if n <= height { return marks }
+    for i in 0..n {
+        let r = sheet.rows[sheet.strips[i].row]
+        if r.hidden > 0 { continue }
+        let at = i * height / n
+        for side in [r.left, r.right] {
+            if side is .Some(k) {
+                match p.patch.lines[k].kind { .Add => marks[at] = 0x3f9a68, .Remove => { if marks[at] == 0 { marks[at] = 0xb04a58 } }, _ => {} }
+            }
+        }
+    }
+    marks
+}
+
+priv fn patch_head(x: Screen, p: Project, mut v: tui.View<Act>) {
+    let k = x.skin
+    let look = x.s.look()
+    let f = p.patch.file
+    let wide = x.width >= 100
+    let (at, of) = file_place(p)
+    v.row(tui.Box { width: .Fill, height: cells(1), background: hue(BAR), clip: true }) { mut v =>
+        let path = safe(f.path)
+        let name = filename(path)
+        let folder = path[0..path.len() - std.num.min(path.len(), name.len())].clone()
+        let room = less(x.width, if wide { 78 } else { 40 })
+        ink(mut v, " ${k.icon(.File)}", status_color(f.status))
+        if std.text.str_width(path) + 2 < room { ink(mut v, folder, MUTED) }
+        ink(mut v, ui.tokens.fit(name, std.num.max(12u64, room), .Middle), TEXT, true)
+        gap(mut v, 1)
+        if p.patch.added > 0 { pill(mut v, k, "+${p.patch.added}", 0xb8f0cf, 0x1f5237, BAR, true); gap(mut v, 1) }
+        if p.patch.removed > 0 { pill(mut v, k, "−${p.patch.removed}", 0xffc9ce, 0x65303a, BAR, true) }
+        push_right(mut v)
+        if of > 1 && x.width >= 64 {
+            button(mut v, k, "before", "‹", .Turn(false), Look { behind: BAR })
+            ink(mut v, " $at of $of ", MUTED)
+            button(mut v, k, "after", "›", .Turn(true), Look { behind: BAR })
+            gap(mut v, 2)
+        }
+        if wide {
+            // Two halves of one control. The lit half is the layout in use.
+            let lit: u32 = 0x264f78
+            v.row_keyed("layout", tui.Box { height: cells(1) }) { mut v =>
+                v.on_click(.Do(.SplitDiff(!look.split)))
+                let (one, two) = if look.split { (CONTROL, lit) } else { (lit, CONTROL) }
+                round_start(mut v, k, one, BAR)
+                v.text("Unified ", .{ foreground: hue(if look.split { SOFT } else { 0xffffff }), background: hue(one) })
+                v.text(" Side by side", .{ foreground: hue(if look.split { 0xffffff } else { SOFT }), background: hue(two) })
+                round_end(mut v, k, two, BAR)
+            }
+            gap(mut v, 1)
+            let on = Look { fg: 0xffffff, bg: lit, hover: 0x2f6296, behind: BAR }
+            let off = Look { behind: BAR }
+            button(mut v, k, "wrap", "Wrap", .Do(.Wrap), if look.wrap { on } else { off })
+            gap(mut v, 1)
+            button(mut v, k, "whole", "Whole file", .Do(.WholeFiles), if look.whole { on } else { off })
+            gap(mut v, 1)
+        } else { button(mut v, k, "layout", if look.split { "Side by side" } else { "Unified" }, .Do(.SplitDiff(!look.split)), Look { behind: BAR }) }
+        button(mut v, k, "shut", "×", .Do(.Escape), Look { bg: BAR, behind: BAR })
+    }
+}
+
+priv fn patch_line(x: Screen, p: Project, y: u64, syntax: Syntax, mut v: tui.View<Act>) {
+    let look = x.s.look()
+    let strips = x.sheet.strips
+    let k = x.diff_top + y
+    if k >= strips.len() {
+        if strips.is_empty() && y == 0 { ink(mut v, " No text changes to preview.", MUTED) }
+        else if k == strips.len() && p.patch.limited { ink(mut v, " Preview limited to 12,000 lines", MUTED) }
+        return
+    }
+    let at = strips[k]
+    let r = x.sheet.rows[at.row]
+    if r.hidden > 0 { hidden_line(p, r, at.row, syntax == Syntax.Prose, mut v); return }
+    let first = r.left ?? r.right ?? 0
+    if !look.split || p.patch.lines[first].kind == LineKind.Info { code_part(p.patch.lines[first], at.part, x, syntax, true, true, .Fill, mut v); return }
+    let half = cells((x.width - 2) / 2)
+    if r.left is .Some(i) { code_part(p.patch.lines[i], at.part, x, syntax, true, false, half, mut v) }
+    else { v.row(tui.Box { width: half, height: cells(1), background: hue(BAR) }) { mut v => gap(mut v, 1) } }
+    ink(mut v, "│", RULE)
+    if r.right is .Some(i) { code_part(p.patch.lines[i], at.part, x, syntax, false, true, .Fill, mut v) }
+    else { v.row(tui.Box { width: .Fill, height: cells(1), background: hue(BAR) }) { mut v => gap(mut v, 1) } }
+}
+
+fn patch_box(x: Screen, mut v: tui.View<Act>) {
+    if x.s.projects.is_empty() { return }
+    let p = x.s.projects[x.s.active]
+    let syntax = syntax_of(p.patch.file.path)
+    let h = x.patch_height()
+    v.overlay("patch", tui.Overlay { anchor: .Absolute, width: cells(x.width), height: cells(x.height), background: hue(BG) }) { mut v =>
+        patch_head(x, p, mut v)
+        let bar = thumb(x.sheet.strips.len(), h, x.diff_top)
+        let marks = change_marks(p, x.sheet, h)
+        for y in 0..h {
+            v.row(tui.Box { width: .Fill, height: cells(1) }) { mut v =>
+                v.row(tui.Box { width: cells(less(x.width, 1)), height: cells(1), clip: true }) { mut v => patch_line(x, p, y, syntax, mut v) }
+                let on = y >= bar.0 && y < bar.0 + bar.1
+                v.text(if marks[y] > 0 { "▐" } else { " " }, .{ foreground: hue(marks[y]), background: hue(if !on { BG } else if x.grab == Grab.Diff { 0x3a5f80 } else { 0x4d4d4d }) })
+            }
+        }
+        v.row(tui.Box { width: .Fill, height: cells(1), background: hue(BAR), clip: true }) { mut v =>
+            let end = x.patch_end()
+            let busy = x.s.busy() && !x.s.refreshing
+            let now = if busy { "${spinner(x.skin.beat)} ${x.s.running} " } else if end == 0 { "All " } else { "${x.diff_top * 100 / end}% " }
+            gap(mut v, 1)
+            hints(mut v, [("↑↓", "Scroll"), ("← →", "File"), ("v", "Layout"), ("z", "Wrap"), ("a", "Whole file"), ("e", "Open hidden"), ("y", "Copy"), ("Esc", "Close")], less(x.width, std.text.str_width(now) + 2))
+            push_right(mut v)
+            ink(mut v, now, if busy { ACCENT } else { SOFT })
+        }
+    }
+}

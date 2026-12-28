@@ -1,0 +1,292 @@
+namespace dal_gitgraph
+
+/// Only the field being typed in is a real input. The rest show their text until they're chosen.
+fn field(x: Screen, f: Field, hint: str, width: u64, height: u64, behind: u32, mut v: tui.View<Act>) {
+    let on = x.typing() == .Some(f)
+    let bg: u32 = if on { 0x101010 } else { 0x2a2a2a }
+    if height > 1 || !x.skin.rich { field_text_box(x, f, hint, width, height, bg, mut v); return }
+    v.row(tui.Box { width: cells(width), height: cells(1) }) { mut v =>
+        round_start(mut v, x.skin, bg, behind)
+        field_text_box(x, f, hint, width - 2, 1, bg, mut v)
+        round_end(mut v, x.skin, bg, behind)
+    }
+}
+
+priv fn field_text_box(x: Screen, f: Field, hint: str, width: u64, height: u64, bg: u32, mut v: tui.View<Act>) {
+    if x.typing() == .Some(f) {
+        for e in x.editors {
+            if e.field != f { continue }
+            let input = e.input.clone()
+            input.sync_scroll(std.num.min(width - 2, 60000u64).to_u16(), height.to_u16())
+            tui.text_input(mut v, "input", mut input, hint, .{ foreground: hue(TEXT), background: hue(bg), placeholder_color: hue(MUTED),
+                padding: tui.Insets.x(1), width: cells(width), height: cells(height) })
+            return
+        }
+    }
+    let text = field_text(x.s, f)
+    v.row(tui.Box { width: cells(width), height: cells(height), background: hue(bg), padding: tui.Insets.x(1), clip: true }) { mut v =>
+        v.on_click(.Type(f))
+        v.text(if text.is_empty() { hint.clone() } else { fitted(text, width - 2) }, .{ foreground: hue(if text.is_empty() { MUTED } else { TEXT }) })
+    }
+}
+
+priv fn heading(mut v: tui.View<Act>, k: Skin, title: str, icon: Icon, rgb: u32 = TEXT) {
+    v.row(tui.Box { width: .Fill, height: cells(1) }) { mut v =>
+        ink(mut v, k.icon(icon), if rgb == TEXT { ACCENT } else { rgb })
+        ink(mut v, safe(title), rgb, true)
+        push_right(mut v)
+        button(mut v, k, "shut", "×", .Do(.Escape), Look { fg: MUTED, bg: RAISED, behind: RAISED })
+    }
+    v.divider(.{ foreground: hue(RULE) })
+}
+
+priv fn paragraph(mut v: tui.View<Act>, text: str, width: u64, rgb: u32 = SOFT, top: u64 = 0, height: u64 = 40) {
+    let rows: Vec<str> = []
+    for line in text.lines() {
+        let clean = safe(line)
+        for r in fold(clean, width, true).rows { rows.push(clean[r.from..r.to].clone()) }
+    }
+    for i in top..std.num.min(rows.len(), top + height) { ink(mut v, rows[i], rgb) }
+}
+
+priv fn button_row(x: Screen, mut v: tui.View<Act>) {
+    let list = stops(x.s)
+    v.row(tui.Box { width: .Fill, height: cells(1), gap: 1 }) { mut v =>
+        push_right(mut v)
+        for i in 0..list.len() {
+            if list[i] is .Button { title, msg, danger } {
+                // Enter in a field sends the form, so its button is lit then too.
+                let main = match msg { .Submit | .SaveSettings => true, _ => false }
+                let on = i == x.stop || (main && x.typing().is_some())
+                // The button that Enter presses is the coloured one.
+                let look = if !on { Look { fg: if danger { RED } else { TEXT }, behind: RAISED } }
+                    else if danger { Look { fg: 0xffffff, bg: 0xb62d36, hover: 0xcb3a44, behind: RAISED, bold: true } }
+                    else { Look { fg: 0xffffff, bg: BUTTON, hover: 0x1a8ce0, behind: RAISED, bold: true } }
+                button(mut v, x.skin, "stop$i", if i == x.stop { "▸ $title " } else { "  $title " }, .Press(i), look)
+            }
+        }
+    }
+}
+
+priv fn radio(mut v: tui.View<Act>, title: str, on: bool, move msg: Msg) {
+    v.row(tui.Box { width: .Fill, height: cells(1), hover_background: hue(HOVER) }) { mut v =>
+        v.on_click(.Do(move msg))
+        ink(mut v, if on { "◉ " } else { "○ " }, if on { ACCENT } else { MUTED })
+        ink(mut v, safe(title), if on { TEXT } else { SOFT })
+    }
+}
+
+/// The branches that fit what was typed. The arrow keys step through them.
+fn suggestions(x: Screen) -> Vec<str> {
+    if x.s.projects.is_empty() { return [] }
+    let names = destination_names(x.s.projects[x.s.active].repo, x.needle)
+    while names.len() > 5 { let _ = names.try_pop() }
+    names
+}
+
+priv fn base_field(x: Screen, width: u64, mut v: tui.View<Act>) {
+    ink(mut v, "Destination branch", SOFT)
+    field(x, .Base, "Choose a branch", width, 1, RAISED, mut v)
+    if x.typing() == .Some(Field.Base) {
+        for name in suggestions(x) {
+            v.row(tui.Box { width: cells(width), height: cells(1), hover_background: hue(HOVER) }) { mut v =>
+                v.on_click(.Do(.Input(.Base, name.clone())))
+                ink(mut v, "${if name == x.s.base { " ▸ " } else { "   " }}${safe(name)}", if name == x.s.base { TEXT } else { MUTED })
+            }
+        }
+    }
+    gap(mut v, 1)
+}
+
+priv fn form_box(x: Screen, w: u64, mut v: tui.View<Act>) {
+    let s = x.s
+    let r = s.projects[s.active].repo
+    let a = s.draft
+    heading(mut v, x.skin, form_title(a), if dangerous(a.verb) { .Warning } else {
+        match a.verb { .Tag => .Tag, .Push => .Push, .OpenPull => .Pull, .Create => .Plus, .Rename => .Pencil, _ => .Branch }
+    }, if dangerous(a.verb) { GOLD } else { TEXT })
+    paragraph(mut v, describe(a, r), w)
+    gap(mut v, 1)
+    if a.verb == Verb.Push {
+        for name in r.remotes { radio(mut v, name, name == a.target, .Remote(name.clone())) }
+        gap(mut v, 1)
+    }
+    if a.verb == Verb.Reset {
+        radio(mut v, "Soft: keep all changes, staged", a.keep == Keep.Soft, .KeepChanges(.Soft))
+        radio(mut v, "Mixed: keep all changes, unstaged", a.keep == Keep.Mixed, .KeepChanges(.Mixed))
+        radio(mut v, "Hard: discard all changes, even uncommitted", a.keep == Keep.Hard, .KeepChanges(.Hard))
+        gap(mut v, 1)
+    }
+    if needs_name(a.verb) {
+        let (title, hint) = match a.verb {
+            .Tag => ("Tag name", "v1.0.0")
+            .Push => ("Remote branch", "feature/my-branch")
+            .OpenPull => ("Title", "What changes?")
+            _ => ("Branch name", "feature/my-branch")
+        }
+        ink(mut v, title, SOFT)
+        field(x, .Name, hint, w, 1, RAISED, mut v)
+        gap(mut v, 1)
+    }
+    if a.verb == Verb.OpenPull {
+        base_field(x, w, mut v)
+        ink(mut v, "Description (optional)", SOFT)
+        field(x, .Body, "Why, and anything a reviewer should know", w, 4, RAISED, mut v)
+        gap(mut v, 1)
+    }
+    button_row(x, mut v)
+}
+
+priv fn settings_box(x: Screen, w: u64, mut v: tui.View<Act>) {
+    let s = x.s
+    let p = s.projects[s.active]
+    heading(mut v, x.skin, "Settings", .Gear)
+    ink(mut v, "Version $APP_VERSION", TEXT, true)
+    paragraph(mut v, s.updater.status(), w, if s.updater.problem.is_empty() { MUTED } else { GOLD })
+    gap(mut v, 1)
+    ink(mut v, "Git identity", TEXT, true)
+    paragraph(mut v, "The author of your new commits, in every repository on this computer.", w, MUTED)
+    field(x, .UserName, "Your name", w, 1, RAISED, mut v)
+    field(x, .UserEmail, "you@example.com", w, 1, RAISED, mut v)
+    gap(mut v, 1)
+    ink(mut v, "Pull requests in ${safe(filename(p.repo.root))}", TEXT, true)
+    if !p.pulls_note.is_empty() { paragraph(mut v, p.pulls_note, w, GOLD) }
+    base_field(x, w, mut v)
+    button_row(x, mut v)
+}
+
+priv fn choice_rows(x: Screen, list: Vec<Choice>, w: u64, height: u64, checks: bool, mut v: tui.View<Act>) {
+    for i in x.pick_top..std.num.min(list.len(), x.pick_top + height) {
+        let c = list[i]
+        v.row(tui.Box { width: cells(w), height: cells(1), background: hue(if i == x.pick { BARLIGHT } else { MENU }), hover_background: hue(HOVER) }) { mut v =>
+            v.on_click(.Pick(i))
+            ink(mut v, if !checks { " " } else if x.skin.rich { if c.on { " \u{f14a} " } else { " \u{f096} " } } else if c.on { " ✓ " } else { "   " }, if c.on { ACCENT } else { 0x5a5a5a })
+            let note = std.text.str_width(c.note) + 1
+            v.text(ui.tokens.fit(safe(c.title), w - std.num.min(w, note + 4), if checks { .Right } else { .Middle }), .{ width: .Fill, foreground: hue(if c.on { TEXT } else { SOFT }) })
+            ink(mut v, "${c.note} ", MUTED)
+        }
+    }
+}
+
+const KEYS_HELP: [(str, str); 23] = [
+    ("↑ ↓  j k", "Move, in the history, files or message"), ("Enter", "Open or close a commit, show a file's diff"),
+    ("Tab", "Switch between history, files and message"), ("PgUp PgDn  g G", "Page, top, bottom"),
+    ("m", "Commit menu (right-click too)"), ("b", "Branch menu, ← → for the commit's other names"),
+    ("x", "Compare with the open commit"), ("y", "Copy the commit hash"),
+    ("/", "Search every commit"), ("B  A", "Choose branches or authors"),
+    ("h", "Show or hide remote branches"), ("L", "Load more commits"),
+    ("c  p  f", "Create a branch, push, fetch"), ("r", "Refresh"),
+    ("[  ]", "Previous or next project"), ("o  w", "Open a project, close this one"),
+    ("C", "Choose columns"), ("s", "Settings"),
+    ("v", "In a diff: unified or side by side"), ("z  a", "In a diff: wrap lines, show the whole file"),
+    ("e  y", "In a diff: open hidden lines, copy the patch"), ("q", "Quit"),
+    ("Mouse", "Drag scrollbars, and a card's lower edge"),
+]
+
+fn Screen.box_width(x: Screen) -> u64 { std.num.min(72u64, x.width - std.num.min(x.width, 6u64)) }
+
+fn Screen.pick_height(x: Screen) -> u64 {
+    match x.s.panel {
+        .Branches | .Authors => std.num.min(14u64, if x.height > 8 { x.height - 8 } else { 1u64 })
+        .Projects => std.num.min(12u64, if x.height > 10 { x.height - 10 } else { 1u64 })
+        _ => 60
+    }
+}
+
+fn panels(x: Screen, mut v: tui.View<Act>) {
+    let s = x.s
+    if s.panel == Panel.Patch { patch_box(x, mut v); return }
+    if s.panel.floats() { if x.project() { floating(x, mut v) }; return }
+    let w = std.num.max(20u64, x.box_width())
+    let look = tui.Overlay { width: cells(w + 4), max_height: x.height.to_u16(), background: hue(RAISED), border: .Rounded, border_color: hue(OUTLINE),
+        padding: tui.Insets.xy(1, 0), backdrop_alpha: 110 }
+    v.overlay("dialog", look) { mut v =>
+        v.on_backdrop_click(.Do(.Escape))
+        match s.panel {
+            .Help => {
+                heading(mut v, x.skin, "Keyboard shortcuts", .Keyboard)
+                for i in x.message_top..std.num.min(KEYS_HELP.len(), x.message_top + std.num.max(4u64, x.height - std.num.min(x.height, 6u64))) {
+                    let (key, meaning) = KEYS_HELP[i]
+                    v.row(tui.Box { width: .Fill, height: cells(1) }) { mut v =>
+                        v.row(tui.Box { width: cells(19), height: cells(1) }) { mut v => v.text(" $key ", .{ foreground: hue(TEXT), background: hue(0x333333) }) }
+                        ink(mut v, meaning, SOFT)
+                    }
+                }
+            }
+            .Error => {
+                heading(mut v, x.skin, "Git needs attention", .Warning, GOLD)
+                paragraph(mut v, s.error, w, SOFT, x.message_top, std.num.max(3u64, std.num.min(16u64, x.height - std.num.min(x.height, 8u64))))
+                gap(mut v, 1)
+                button_row(x, mut v)
+            }
+            .Projects => {
+                heading(mut v, x.skin, "Projects", .Folder)
+                field(x, .Locate, "Path to a working tree, such as ~/projects/app", w, 1, RAISED, mut v)
+                gap(mut v, 1)
+                let list = project_rows(s)
+                if s.location.trim().is_empty() { choice_rows(x, list, w, x.pick_height(), true, mut v) }
+                else { ink(mut v, "Enter opens this folder", MUTED) }
+            }
+            .Settings => if x.project() { settings_box(x, w, mut v) }
+            .Form => if x.project() { form_box(x, w, mut v) }
+            _ => {}
+        }
+    }
+}
+
+priv fn floating(x: Screen, mut v: tui.View<Act>) {
+    let s = x.s
+    let drop = s.panel == Panel.Branches || s.panel == Panel.Authors
+    let w: u64 = if drop { 42 } else { 46 }
+    let rows = if drop { std.num.min(choices(s).len(), x.pick_height()) + 1 } else { menu_items(s).len() + 1 }
+    let left = std.num.min(s.spot.x.to_u64(), if x.width > w + 2 { x.width - w - 2 } else { 0u64 })
+    let up = std.num.min(s.spot.y.to_u64(), if x.height > rows + 2 { x.height - rows - 2 } else { 0u64 })
+    let look = tui.Overlay { anchor: .Absolute, offset_x: left.to_i16(), offset_y: up.to_i16(), width: cells(w + 2), max_height: x.height.to_u16(),
+        background: hue(MENU), border: .Rounded, border_color: hue(OUTLINE) }
+    // A shadow on the lines below and to the right lifts the menu off the page.
+    let shade = tui.Overlay { anchor: .Absolute, offset_x: (left + 2).to_i16(), offset_y: (up + 1).to_i16(), width: cells(std.num.min(w + 2, less(x.width, left + 2))),
+        height: cells(std.num.min(rows + 2, less(x.height, up + 1))), background: hue(0x0b0b0b), backdrop: false, trap_focus: false }
+    v.overlay("shade", shade) { mut v => gap(mut v, 1) }
+    v.overlay("floating", look) { mut v =>
+        v.on_backdrop_click(.Do(.Escape))
+        if drop {
+            field(x, .Filter, if s.panel == Panel.Authors { "Filter Authors…" } else { "Filter Branches…" }, w, 1, MENU, mut v)
+            let list = choices(s)
+            choice_rows(x, list, w, x.pick_height(), true, mut v)
+            if list.is_empty() { ink(mut v, " No match", MUTED) }
+            return
+        }
+        ink(mut v, fitted(menu_title(x), w), ACCENT, true)
+        let items = menu_items(s)
+        let checks = s.panel == Panel.ColumnMenu
+        for i in 0..items.len() {
+            let it = items[i]
+            if it.title.is_empty() { v.divider(.{ foreground: hue(RULE) }); continue }
+            v.row(tui.Box { width: cells(w), height: cells(1), background: hue(if i == x.pick { BARLIGHT } else { MENU }), hover_background: hue(HOVER) }) { mut v =>
+                v.on_click(.Pick(i))
+                ink(mut v, "${if !checks { " " } else if it.checked { " ✓ " } else { "   " }}${it.title}", if it.danger { RED } else { TEXT })
+            }
+        }
+    }
+}
+
+/// The names on the commit that the open branch menu belongs to.
+fn sibling_labels(x: Screen) -> Vec<u64> {
+    let r = x.s.projects[x.s.active].repo
+    if x.s.selected_ref >= r.refs.len() { return [] }
+    let oid = r.refs[x.s.selected_ref].oid.clone()
+    for c in r.log { if c.oid == oid { return c.labels.clone() } }
+    [x.s.selected_ref]
+}
+
+priv fn menu_title(x: Screen) -> str {
+    let s = x.s
+    let p = s.projects[s.active]
+    if s.panel == Panel.ColumnMenu { return " Columns" }
+    if s.panel == Panel.CommitMenu { return " Commit ${short_id(s.selected_oid)}" }
+    if s.selected_ref >= p.repo.refs.len() { return "" }
+    let list = sibling_labels(x)
+    let name = p.repo.refs[s.selected_ref].name.clone()
+    for i in 0..list.len() { if list[i] == s.selected_ref && list.len() > 1 { return " ← $name (${i + 1} of ${list.len()}) →" } }
+    " $name"
+}

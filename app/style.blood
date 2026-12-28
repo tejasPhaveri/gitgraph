@@ -1,27 +1,5 @@
 namespace dal_gitgraph
 
-// Surfaces and ink are specified in sRGB. The native renderer blends in linear space.
-const BG: u32 = 0x191919
-const BAR: u32 = 0x141414
-const SIDEBAR: u32 = 0x212121
-const RAISED: u32 = 0x1f1f1f
-const HOVER: u32 = 0x2a2a2a
-const RULE: u32 = 0x363636
-const OUTLINE: u32 = 0x515151
-const TEXT: u32 = 0xf0f0f0
-const SOFT: u32 = 0xcccccc
-const MUTED: u32 = 0x919191
-const ACCENT: u32 = 0x4daafc
-const ACTIVE: u32 = 0x37373d
-const BLUE: u32 = 0x6cb6ff
-const LILAC: u32 = 0xc792ea
-const GOLD: u32 = 0xe2c08d
-const RED: u32 = 0xf07178
-const GREEN: u32 = 0x73c991
-const LINK: u32 = 0x6cb0f7
-const MENU: u32 = 0x181818
-const BUTTON: u32 = 0x0078d4
-
 fn color(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
 
 fn tint(rgb: u32, alpha: f32) -> ui.Color { ui.Color.from_rgb(rgb, alpha) }

@@ -44,5 +44,5 @@ if [ ! -x "$tools/blood" ]; then
     rm -rf "$stage"
     trap - EXIT
 fi
-cd "$root/app"
+cd "${BLOOD_DIR:-$root/app}"
 exec "$tools/blood" "$@"

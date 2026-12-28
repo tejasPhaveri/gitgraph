@@ -41,8 +41,8 @@ install -Dm644 assets/dal-gitgraph.desktop "$pkg/usr/share/applications/dal-gitg
 desktop-file-validate "$pkg/usr/share/applications/dal-gitgraph.desktop"
 # Minimal Ubuntu images discard most of /usr/share/doc but preserve copyright.
 cat > "$doc/copyright" <<'END'
-DAL-gitgraph is distributed by DevAccel Labs.
-Source: https://github.com/DevAccel-Labs/DAL-gitgraph
+DAL-gitgraph is distributed by Tejas Haveri under the MIT License.
+Source: https://github.com/tejasPhaveri/DAL-gitgraph
 Blood 0.0.23 (https://github.com/anomalyco/blood)
 wgpu-native v29.0.1.1 (https://github.com/gfx-rs/wgpu-native)
 END
@@ -62,7 +62,7 @@ Maintainer: Tejas Haveri <206373931+tejasPhaveri@users.noreply.github.com>
 Installed-Size: $size
 Depends: git (>= 2.39), ca-certificates, libc6 (>= 2.39), libgcc-s1, libwayland-client0, libxcb1, libxcb-randr0, libxkbcommon0, libfontconfig1, libfreetype6, libharfbuzz0b, fonts-dejavu-core, libvulkan1, mesa-vulkan-drivers, xdg-utils, zenity
 Recommends: gh, pkexec
-Homepage: https://github.com/DevAccel-Labs/DAL-gitgraph
+Homepage: https://github.com/tejasPhaveri/DAL-gitgraph
 Description: Desktop Git client with graphical history
  Inspect branch history, search every commit, review diffs, manage branches
  and open GitHub pull requests using the system Git executable.

@@ -1,6 +1,6 @@
 namespace dal_gitgraph
 
-const RELEASES: str = "DevAccel-Labs/DAL-gitgraph"
+const RELEASES: str = "tejasPhaveri/DAL-gitgraph"
 const MANIFEST: str = "update.json"
 const MAX_DOWNLOAD: u64 = 536870912
 

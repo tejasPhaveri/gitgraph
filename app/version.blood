@@ -3,7 +3,7 @@ namespace dal_gitgraph
 const APP_NAME: str = "DAL-gitgraph"
 
 // scripts/version.sh keeps this in step with package.blood and Info.plist.
-const APP_VERSION: str = "0.4.0"
+const APP_VERSION: str = "0.4.1"
 
 /// Checks the signature on every update. The private half never enters the repository.
 const UPDATE_KEY: str = "4710eed409034ecf0b37d50e7ef27e7b9f8bb17d67c4c66fce51c2993a6c7864"

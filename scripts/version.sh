@@ -12,6 +12,7 @@ if [ $# -gt 0 ]; then
     edit "s/^\( *version: \)\"[^\"]*\"/\1\"$1\"/" app/package.blood
     edit "s/^\( *version: \)\"[^\"]*\"/\1\"$1\"/" tui/package.blood
     edit "/<key>CFBundle.*Version.*<\/key>/s/<string>[^<]*</<string>$1</" assets/Info.plist
+    edit "s/dal-gitgraph_[0-9.]*_/dal-gitgraph_$1_/" README.md
     current=$1
 fi
 package=$(sed -n 's/^ *version: "\(.*\)"$/\1/p' app/package.blood)

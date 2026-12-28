@@ -4,7 +4,7 @@
 AppId=DAL-gitgraph
 AppName=DAL-gitgraph
 AppVersion={#AppVersion}
-AppPublisher=DevAccel Labs
+AppPublisher=Tejas Haveri
 DefaultDirName={localappdata}\Programs\DAL-gitgraph
 PrivilegesRequired=lowest
 DisableProgramGroupPage=yes

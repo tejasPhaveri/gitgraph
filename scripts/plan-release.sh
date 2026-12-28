@@ -4,7 +4,8 @@ set -eu
 root=$(CDPATH='' cd "$(dirname "$0")/.." && pwd -P)
 cd "$root"
 version=$(./scripts/version.sh)
-published=$(gh release view --json tagName --jq .tagName)
+# Before the first release there is none to compare with.
+published=$(gh release list --exclude-drafts --json tagName,isLatest --jq '[.[] | select(.isLatest)][0].tagName // "v0.0.0"')
 published=${published#v}
 echo "This is $version. The published version is $published." >&2
 if [ "$version" = "$published" ]; then echo release=false; exit 0; fi

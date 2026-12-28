@@ -9,7 +9,7 @@
 set -eu
 root=$(CDPATH='' cd "$(dirname "$0")/.." && pwd -P)
 cd "$root"
-export GH_REPO=DevAccel-Labs/DAL-gitgraph
+export GH_REPO=tejasPhaveri/DAL-gitgraph
 version=$(./scripts/version.sh)
 tag="v$version"
 packages="DAL-gitgraph-macOS-arm64.zip DAL-gitgraph-source.zip DAL-gitgraph-Windows-x64.exe

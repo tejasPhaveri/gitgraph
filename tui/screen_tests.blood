@@ -1,0 +1,147 @@
+namespace dal_gitgraph
+
+fn make_repo(g: Git, p: str) needs { std.sys.Process } fails { Problem } {
+    let _ = execute(g, p, ["init", "-b", "main"])?
+    for pair in [("user.name", "Test Author"), ("user.email", "test@example.invalid"), ("commit.gpgsign", "false"), ("core.hooksPath", ".git/no-hooks")] {
+        let _ = execute(g, p, ["config", pair.0.clone(), pair.1.clone()])?
+    }
+    for name in ["First", "Second", "Third"] { let _ = execute(g, p, ["commit", "--allow-empty", "-m", name.clone()])? }
+}
+
+fn show(mut app: tui.TestApp<Act>, mut x: Screen, g: Git) needs { std.sys.Process, std.sys.Fs } {
+    settle(mut x, g)
+    let _ = app.draw { mut v => frame(mut x, mut v) }
+}
+
+fn hit(mut app: tui.TestApp<Act>, mut x: Screen, g: Git, code: u32) -> bool needs { std.sys.Process, std.sys.Fs } {
+    let quit = key(mut x, code, 0, terminal.KEY_PRESS)
+    show(mut app, mut x, g)
+    quit
+}
+
+fn write(mut app: tui.TestApp<Act>, mut x: Screen, g: Git, text: str) needs { std.sys.Process, std.sys.Fs } {
+    paste(mut x, text)
+    show(mut app, mut x, g)
+}
+
+test "keys open a commit, its menu and a form, and the form changes the repository" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-tui")?
+        defer tmp.close_quiet()
+        let g = git_host()
+        let root = slashes(tmp.path())
+        make_repo(g, root)?
+        std.sys.write_text(std.path.join(root, "a file.txt"), "one\ntwo\n")?
+        let _ = execute(g, root, ["add", "."])?
+        let _ = execute(g, root, ["commit", "-m", "Fourth"])?
+        let x = Screen { s: boot(g, Launch { paths: [root.clone()] }, Session {}) }
+        let app = tui.TestApp.new<Act>(120, 30)
+        show(mut app, mut x, g)
+        assert app.contains("Fourth") && app.contains("First") && !app.contains("Files (")
+        assert !hit(mut app, mut x, g, terminal.KEY_ENTER)
+        assert app.contains("Files (1)") && app.contains("a file.txt")
+        // Tab moves to the files, and Enter there opens the diff.
+        let _ = hit(mut app, mut x, g, terminal.KEY_TAB)
+        assert x.pane == Pane.Files
+        let _ = hit(mut app, mut x, g, terminal.KEY_ENTER)
+        assert x.s.panel == Panel.Patch && app.contains("+ two") && app.contains("Unified")
+        let _ = hit(mut app, mut x, g, 'v')
+        assert app.contains("Side by side")
+        for _ in 0..3 { let _ = hit(mut app, mut x, g, terminal.KEY_ESCAPE) }
+        assert x.s.panel == Panel.None && !app.contains("Files (")
+        // The second row's menu acts on that commit.
+        let _ = hit(mut app, mut x, g, terminal.KEY_DOWN)
+        let _ = hit(mut app, mut x, g, 'm')
+        assert x.s.panel == Panel.CommitMenu && app.contains("Create Branch…")
+        let _ = hit(mut app, mut x, g, terminal.KEY_DOWN)
+        let _ = hit(mut app, mut x, g, terminal.KEY_ENTER)
+        assert x.s.panel == Panel.Form
+        write(mut app, mut x, g, "side/q")
+        // A letter that is a shortcut elsewhere is only text in a field.
+        assert !hit(mut app, mut x, g, 'q')
+        let _ = hit(mut app, mut x, g, terminal.KEY_ENTER)
+        assert x.s.panel == Panel.None && x.s.projects[0].repo.branch == "side/qq"
+        assert execute(g, root, ["log", "-1", "--format=%s"])?.trim() == "Third"
+        assert hit(mut app, mut x, g, 'q')
+    }
+}
+
+test "a dangerous action waits on Cancel" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-tui")?
+        defer tmp.close_quiet()
+        let g = git_host()
+        let root = slashes(tmp.path())
+        make_repo(g, root)?
+        let x = Screen { s: boot(g, Launch { paths: [root.clone()] }, Session {}) }
+        let app = tui.TestApp.new<Act>(100, 30)
+        show(mut app, mut x, g)
+        let before = x.s.projects[0].repo.oid.clone()
+        act_on(mut x, .Do(.Start(.Reset, x.s.projects[0].repo.log[2].oid.clone())))
+        show(mut app, mut x, g)
+        assert x.s.panel == Panel.Form && app.contains("▸ Cancel")
+        let _ = hit(mut app, mut x, g, terminal.KEY_ENTER)
+        assert x.s.panel == Panel.None && execute(g, root, ["rev-parse", "HEAD"])?.trim() == before
+    }
+}
+
+test "search narrows the list while typing and Escape restores it" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-tui")?
+        defer tmp.close_quiet()
+        let g = git_host()
+        let root = slashes(tmp.path())
+        make_repo(g, root)?
+        let x = Screen { s: boot(g, Launch { paths: [root.clone()] }, Session {}) }
+        let app = tui.TestApp.new<Act>(100, 20)
+        show(mut app, mut x, g)
+        let _ = hit(mut app, mut x, g, '/')
+        write(mut app, mut x, g, "seco")
+        assert app.contains("1 found") && app.contains("Second") && !app.contains("Third")
+        let _ = hit(mut app, mut x, g, terminal.KEY_ESCAPE)
+        assert app.contains("Third") && !x.query_open
+    }
+}
+
+test "every size of terminal gets a whole screen" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-tui")?
+        defer tmp.close_quiet()
+        let g = git_host()
+        let root = slashes(tmp.path())
+        make_repo(g, root)?
+        for size in [(1u16, 1u16), (8, 3), (40, 10), (79, 24), (100, 30), (240, 70)] {
+            let x = Screen { s: boot(g, Launch { paths: [root.clone()] }, Session {}) }
+            let app = tui.TestApp.new<Act>(size.0, size.1)
+            show(mut app, mut x, g)
+            let _ = hit(mut app, mut x, g, terminal.KEY_ENTER)
+            let panels: Vec<u32> = ['m', '?', 's', 'B', 'o', 'c']
+            for panel in panels {
+                let _ = hit(mut app, mut x, g, panel)
+                let _ = hit(mut app, mut x, g, terminal.KEY_ESCAPE)
+            }
+            // The last line stays at the bottom, whatever else is open.
+            if size.0 >= 40 { assert app.row(size.1.to_u64() - 1).contains("main") }
+        }
+    }
+}
+
+test "text from a repository cannot send commands to the terminal" {
+    let text = safe("a\u{1b}]52;c;aGk=\u{7}b\u{9b}2Jc\r\n")
+    for c in ["\u{1b}", "\u{7}", "\u{9b}", "\r", "\n"] { assert !text.contains(c) }
+}
+
+test "only an installed terminal app replaces itself" {
+    if std.os.target() is .Linux {
+        assert this_system().ends_with("-tui")
+        assert terminal_target("/home/a/.local/bin/dal-gitgraph-tui").target == "/home/a/.local/bin/dal-gitgraph-tui"
+    }
+    let place = terminal_target("/src/.build/tui-dev")
+    assert place.target.is_empty() && !place.reason.is_empty()
+}
+
+test "launch options" {
+    let o = launch_options(["--no-session", "--repo", "/a", "/b c"])
+    assert o.clean && o.paths == ["/a", "/b c"] && o.wrong.is_empty()
+    assert launch_options(["--bogus"]).wrong == "--bogus"
+}

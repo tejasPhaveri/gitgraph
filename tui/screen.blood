@@ -1,0 +1,302 @@
+namespace dal_gitgraph
+
+/// What a click or a worker asks for. Everything the window app can do is a `Msg`.
+enum Act {
+    Do(Msg), Wake, Second, Quit,
+    Row(u64), Load, Pane(Pane), Type(Field), Press(u64), Pick(u64), Label(bool), UnfoldBar(u64), Keys
+}
+
+/// The part of the history that the arrow keys move in.
+@derive(Copy, Eq)
+enum Pane { Graph, Files, Facts }
+
+/// A branch or pull request on screen, for the mouse button that the toolkit leaves to us.
+@derive(Copy, Eq)
+struct Chip { x: u64, end: u64, row: u64, ref: u64 }
+
+struct Editor { field: Field, input: tui.TextInputState }
+
+/// Something to fill in or press in a dialog. Tab moves between them.
+enum Stop { Edit(Field), Button { title: str, msg: Msg, danger: bool } }
+
+struct Screen {
+    s: State
+    width: u64 = 100
+    height: u64 = 30
+    /// The commit under the bar. It keeps its place when newer commits arrive.
+    cursor: str = ""
+    top: u64 = 0
+    reveal: bool = true
+    pane: Pane = .Graph
+    file: u64 = 0
+    files_top: u64 = 0
+    facts_top: u64 = 0
+    shown_detail: str = ""
+    /// Which row a menu's bar is on, or which control a dialog's keys go to.
+    pick: u64 = 0
+    pick_top: u64 = 0
+    stop: u64 = 0
+    shown_panel: Panel = .None
+    query_open: bool = false
+    editors: Vec<Editor> = []
+    needle: str = ""
+    sheet: Sheet = Sheet {}
+    diff_top: u64 = 0
+    message_top: u64 = 0
+    seconds: u64 = 0
+    noted: u64 = 0
+    checked: u64 = 0
+    remote: bool = false
+    farewell: str = ""
+}
+
+fn Screen.project(x: Screen) -> bool { !x.s.projects.is_empty() && x.s.projects[x.s.active].loaded }
+
+fn Project.shows(p: Project, i: u64) -> Option<str> {
+    if p.searching() { if i < p.found.len() { .Some(p.found[i].oid.clone()) } else { .None } }
+    else if i < p.repo.log.len() { .Some(p.repo.log[i].oid.clone()) } else { .None }
+}
+
+fn Project.count(p: Project) -> u64 { if p.searching() { p.found.len() } else { p.repo.log.len() } }
+
+fn Project.place(p: Project, oid: str) -> Option<u64> {
+    if oid.is_empty() { return .None }
+    if p.searching() { for i in 0..p.found.len() { if p.found[i].oid == oid { return .Some(i) } } }
+    else { for i in 0..p.repo.log.len() { if p.repo.log[i].oid == oid { return .Some(i) } } }
+    .None
+}
+
+/// Lines above the list, and the one for keys below it.
+fn Screen.head_lines(x: Screen) -> u64 {
+    if x.project() && !x.s.projects[x.s.active].repo.operation.is_empty() { 4 } else { 3 }
+}
+
+fn Screen.list_height(x: Screen) -> u64 {
+    let used = x.head_lines() + 1
+    if x.height > used + 1 { x.height - used } else { 1 }
+}
+
+/// How the rows on screen map to commits. An open commit's details stand between two of them.
+@derive(Copy, Eq)
+struct Plan { count: u64 = 0, open: Option<u64> = .None, details: u64 = 0, more: bool = false }
+
+@derive(Copy, Eq)
+enum LineAt { Commit(u64), Details(u64), More, Blank }
+
+fn Screen.plan(x: Screen) -> Plan {
+    let p = x.s.projects[x.s.active]
+    let n = p.count()
+    let plan = Plan { count: n, more: !p.searching() && p.repo.more }
+    if p.detail.oid.is_empty() { return plan }
+    plan.open = p.place(p.detail.oid)
+    let room = std.num.max(6u64, x.list_height() * 11 / 20)
+    let need = std.num.max(facts(p, 60).len(), file_tree(p.detail.files).len()) + 1
+    plan.details = std.num.clamp(need, 6u64, room)
+    plan
+}
+
+fn Plan.total(l: Plan) -> u64 { l.count + l.details + if l.more { 1 } else { 0 } }
+
+/// Details of a commit that isn't in the list come last.
+fn Plan.at(l: Plan, line: u64) -> LineAt {
+    let first = if l.open is .Some(i) { i + 1 } else { l.count }
+    if l.details > 0 && line >= first && line < first + l.details { return .Details(line - first) }
+    let i = if line >= first { line - l.details } else { line }
+    if i < l.count { .Commit(i) } else if i == l.count && l.more { .More } else { .Blank }
+}
+
+fn Plan.line_of(l: Plan, i: u64) -> u64 {
+    if l.open is .Some(k) { if i > k { return i + l.details } }
+    i
+}
+
+fn Screen.cursor_index(x: Screen) -> u64 { x.s.projects[x.s.active].place(x.cursor) ?? 0 }
+
+/// Settle positions after anything changed, before the next frame.
+fn arrange(mut x: Screen) {
+    if x.shown_panel != x.s.panel {
+        x.shown_panel = x.s.panel
+        x.pick = 0
+        x.pick_top = 0
+        x.stop = 0
+        x.message_top = 0
+        x.needle = x.s.base.clone()
+        x.editors = []
+        // Nothing dangerous starts under the Enter key.
+        if x.s.panel == Panel.Form && !needs_name(x.s.draft.verb) && !dangerous(x.s.draft.verb) { x.stop = 1 }
+        if x.s.panel == Panel.Patch { x.diff_top = 0; x.sheet = Sheet {} }
+        if x.s.panel == Panel.Projects { x.pick = x.s.active }
+    }
+    if x.s.focus == Focus.Query { x.query_open = true }
+    x.s.focus = .Keep
+    if x.s.panel == Panel.Patch { lay_out_patch(mut x) }
+    if !x.project() { return }
+    let i = x.s.active
+    if !x.s.projects[i].finding { x.query_open = false }
+    if x.s.projects[i].detail.oid != x.shown_detail {
+        x.shown_detail = x.s.projects[i].detail.oid.clone()
+        x.file = 0
+        x.files_top = 0
+        x.facts_top = 0
+        x.reveal = true
+        if x.shown_detail.is_empty() { x.pane = .Graph } else { x.cursor = x.shown_detail.clone() }
+    }
+    if x.s.projects[i].place(x.cursor).is_none() {
+        // Start on the commit you are on, or on the first result.
+        let head = x.s.projects[i].repo.oid.clone()
+        x.cursor = if x.s.projects[i].place(head).is_some() { head } else { x.s.projects[i].shows(0) ?? "" }
+        x.reveal = true
+    }
+    let plan = x.plan()
+    let h = x.list_height()
+    if x.reveal {
+        x.reveal = false
+        let at = plan.line_of(x.cursor_index())
+        if at < x.top { x.top = at }
+        // Opening a commit brings its details into view too, but never pushes its row out.
+        let last = if plan.open == .Some(x.cursor_index()) { at + plan.details } else { at }
+        if last >= x.top + h { x.top = std.num.min(at, last + 1 - h) }
+    }
+    let total = plan.total()
+    x.top = std.num.min(x.top, if total > h { total - h } else { 0u64 })
+    if plan.details > 0 {
+        let rows = file_tree(x.s.projects[i].detail.files)
+        x.file = std.num.min(x.file, if rows.is_empty() { 0u64 } else { rows.len() - 1 })
+        let body = plan.details - 1
+        if x.pane == Pane.Files { x.files_top = follow_bar(x.file, x.files_top, body) }
+        x.files_top = std.num.min(x.files_top, if rows.len() > body { rows.len() - body } else { 0u64 })
+        let lines = facts(x.s.projects[i], x.facts_width()).len()
+        x.facts_top = std.num.min(x.facts_top, if lines > body { lines - body } else { 0u64 })
+    }
+}
+
+/// Scroll a list by as little as shows its bar.
+fn follow_bar(at: u64, top: u64, height: u64) -> u64 {
+    if at < top { at } else if height > 0 && at >= top + height { at + 1 - height } else { top }
+}
+
+fn editor(mut x: Screen, f: Field) -> u64 {
+    let value = field_text(x.s, f)
+    for i in 0..x.editors.len() {
+        if x.editors[i].field == f {
+            if x.editors[i].input.text() != value { x.editors[i].input.set_text(value) }
+            return i
+        }
+    }
+    let input = if f == Field.Body { tui.TextInputState.multiline() } else { tui.TextInputState.single_line() }
+    x.editors.push(Editor { field: f, input: input.with_text(value) })
+    x.editors.len() - 1
+}
+
+fn field_text(s: State, f: Field) -> str {
+    match f {
+        .Name => s.name.clone()
+        .Body => s.body.clone()
+        .Base => s.base.clone()
+        .Locate => s.location.clone()
+        .Filter => s.find_ref.clone()
+        .UserName => s.identity.name.clone()
+        .UserEmail => s.identity.email.clone()
+        .Search => if s.projects.is_empty() { "" } else { s.projects[s.active].search.clone() }
+    }
+}
+
+fn stops(s: State) -> Vec<Stop> {
+    let list: Vec<Stop> = []
+    match s.panel {
+        .Form => {
+            let v = s.draft.verb
+            if needs_name(v) { list.push(.Edit(.Name)) }
+            if v == Verb.OpenPull { list.push(.Edit(.Base)); list.push(.Edit(.Body)) }
+            list.push(.Button { title: "Cancel", msg: .Escape, danger: false })
+            list.push(.Button { title: form_title(s.draft), msg: .Submit, danger: dangerous(v) })
+        }
+        .Settings => {
+            list.push(.Edit(.UserName))
+            list.push(.Edit(.UserEmail))
+            list.push(.Edit(.Base))
+            list.push(.Button { title: "Cancel", msg: .Escape, danger: false })
+            list.push(.Button { title: "Save", msg: .SaveSettings, danger: false })
+            if !s.updater.place.target.is_empty() {
+                if s.updater.action() is .Some(title) { list.push(.Button { title, msg: .NextUpdateStep, danger: false }) }
+                else { list.push(.Button { title: "Check for updates", msg: .CheckUpdate(true), danger: false }) }
+                list.push(.Button { title: if s.updater.manual { "Turn on automatic checks" } else { "Turn off automatic checks" }, msg: .AutoUpdates, danger: false })
+            }
+        }
+        .Error => {
+            list.push(.Button { title: "Close", msg: .Escape, danger: false })
+            list.push(.Button { title: "Copy details", msg: .Copy(s.error.clone()), danger: false })
+        }
+        .Projects => list.push(.Edit(.Locate))
+        .Branches | .Authors => list.push(.Edit(.Filter))
+        _ => {}
+    }
+    list
+}
+
+fn form_title(a: Action) -> str {
+    if a.verb == Verb.AbortOp || a.verb == Verb.ContinueOp { "${a.verb.label()} ${a.target}" } else { a.verb.label() }
+}
+
+/// The field that typing goes to, if any.
+fn Screen.typing(x: Screen) -> Option<Field> {
+    if x.s.panel == Panel.None { return if x.query_open { .Some(.Search) } else { .None } }
+    let list = stops(x.s)
+    if x.stop < list.len() { if list[x.stop] is .Edit(f) { return .Some(f) } }
+    .None
+}
+
+/// One line of the Branches or Authors dropdown.
+struct Choice { title: str, on: bool, msg: Msg, note: str = "" }
+
+fn choices(s: State) -> Vec<Choice> {
+    let p = s.projects[s.active]
+    let needle = std.text.lower(s.find_ref.trim())
+    let list: Vec<Choice> = []
+    if s.panel == Panel.Authors {
+        if needle.is_empty() { list.push(Choice { title: "Show All", on: p.scope.authors.is_empty(), msg: .AllAuthors }) }
+        for a in p.authors {
+            if !needle.is_empty() && !std.text.lower(a.name).contains(needle) { continue }
+            list.push(Choice { title: a.name.clone(), on: p.scope.authors.contains(a.name), msg: .ToggleAuthor(a.name.clone()), note: "${a.count}" })
+        }
+        return list
+    }
+    if needle.is_empty() { list.push(Choice { title: "Show All", on: p.scope.refs.is_empty(), msg: .ShowAll }) }
+    for kind in [RefKind.Local, RefKind.Remote, RefKind.Tag] {
+        for ref in p.repo.refs {
+            if ref.kind != kind || (kind == RefKind.Remote && p.scope.hide_remotes) { continue }
+            if !needle.is_empty() && !std.text.lower(ref.name).contains(needle) { continue }
+            list.push(Choice { title: ref.name.clone(), on: p.scope.refs.contains(ref.full), msg: .ToggleRef(ref.full.clone()),
+                note: if kind == RefKind.Tag { "tag" } else { "" } })
+        }
+    }
+    list
+}
+
+/// Open tabs, then recent folders that aren't open.
+fn project_rows(s: State) -> Vec<Choice> {
+    let list: Vec<Choice> = []
+    for i in 0..s.projects.len() {
+        list.push(Choice { title: s.projects[i].repo.root.clone(), on: i == s.active, msg: .Activate(i), note: "open" })
+    }
+    for path in s.recent { if !s.has_tab(path) { list.push(Choice { title: path.clone(), on: false, msg: .Open(path.clone()) }) } }
+    list
+}
+
+fn menu_items(s: State) -> Vec<Item> {
+    let p = s.projects[s.active]
+    match s.panel {
+        .BranchMenu => branch_items(s, p)
+        .ColumnMenu => column_items(s)
+        .CommitMenu => {
+            let list = commit_items(s, p)
+            let open = p.detail.oid.clone()
+            if !open.is_empty() && open != s.selected_oid {
+                list.push(Item {})
+                list.push(Item { title: "Compare with ${short_id(open)}", msg: .CompareWith(s.selected_oid.clone()) })
+            }
+            list
+        }
+        _ => []
+    }
+}

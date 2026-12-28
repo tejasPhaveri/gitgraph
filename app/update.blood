@@ -117,7 +117,9 @@ fn clear_search(mut s: State) {
     edit(mut s, .Search, "")
 }
 
-fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+/// Everything a message changes. The window and the terminal app share it, and each
+/// moves the cursor to `s.focus` in its own way.
+fn respond(mut s: State, move msg: Msg) {
     // The Linux headless host synthesizes Tab, Space and typing. Screenshots
     // should reflect the launch arguments and must not trigger Git or dialogs.
     if s.render_only { return }
@@ -131,7 +133,7 @@ fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .NextUpdateStep => next_update_step(mut s)
         .UpdateTick => {}
         .AutoUpdates => { s.updater.manual = !s.updater.manual; s.persist = true }
-        .Escape => { dismiss(mut s); cmds.focus(ui.NO_KEY) }
+        .Escape => { dismiss(mut s); s.focus = .Clear }
         .Copy(value) => { s.copy = move value; if s.panel.floats() { s.panel = .None } }
         .CopyPatch => { if !s.projects.is_empty() { s.copy = s.projects[s.active].patch.raw.clone() } }
         .OpenUrl(url) => { s.url = move url; if s.panel.floats() { s.panel = .None } }
@@ -162,7 +164,7 @@ fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 .Show(panel) => {
                     s.panel = panel
                     s.location = ""
-                    if panel == Panel.Projects { cmds.focus(sheet_id("modal").child("content").child("path").child("input")) }
+                    if panel == Panel.Projects { s.focus = .Path }
                     if panel == Panel.Settings && !s.projects.is_empty() {
                         let r = s.projects[s.active].repo
                         s.base = s.destination(r)
@@ -185,7 +187,7 @@ fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                     refresh(mut s, true)
                 }
                 rest => {
-                    if !s.projects.is_empty() { update_project(mut s, move rest, mut cmds) }
+                    if !s.projects.is_empty() { update_project(mut s, move rest) }
                 }
             }
             // A click may have discarded a refresh that a new scope was waiting for.
@@ -194,9 +196,7 @@ fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     }
 }
 
-fn sheet_id(layer: str) -> ui.Id { ui.key("root").child(layer).child("sheet") }
-
-fn update_project(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
+fn update_project(mut s: State, move m: Msg) {
     let i = s.active
     match move m {
         .NextTab(forward) => {
@@ -207,16 +207,16 @@ fn update_project(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             s.panel = panel
             s.spot = spot
             s.find_ref = ""
-            if panel != Panel.ColumnMenu { cmds.focus(sheet_id("popover").child("filter")) }
+            if panel != Panel.ColumnMenu { s.focus = .Filter }
             if panel == Panel.Authors {
                 queue(mut s, Job { kind: .Authors, root: s.projects[i].repo.root.clone(), background: true })
             }
         }
         .FocusSearch => {
             s.projects[i].finding = true
-            cmds.focus(ui.key("root").child("workspace").child("nav").child("tools").child("find").child("query"))
+            s.focus = .Query
         }
-        .ClearSearch => { clear_search(mut s); cmds.focus(ui.NO_KEY) }
+        .ClearSearch => { clear_search(mut s); s.focus = .Clear }
         .BranchMenu(index, spot) => {
             if index < s.projects[i].repo.refs.len() { s.selected_ref = index; s.spot = spot; s.panel = .BranchMenu }
         }
@@ -268,7 +268,7 @@ fn update_project(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .Start(v, target) => {
             open_action(mut s, v, target)
             if s.panel == Panel.Form && needs_name(v) {
-                cmds.focus(sheet_id("modal").child("form").child("name").child("input"))
+                s.focus = .Name
             }
         }
         .KeepChanges(keep) => s.draft.keep = keep

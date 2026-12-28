@@ -51,6 +51,7 @@ fn Columns.width(c: Columns, which: Column) -> f32 {
 }
 
 const NARROW: f32 = 56.0
+const LANE: f32 = 16.0
 const SUBJECT: f32 = 200.0
 
 priv fn pick(hidden: bool, chosen: f32, usual: f32) -> f32 {

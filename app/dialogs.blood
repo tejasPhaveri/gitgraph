@@ -1,38 +1,5 @@
 namespace dal_gitgraph
 
-fn dangerous(v: Verb) -> bool {
-    v == Verb.Delete || v == Verb.DeleteRemote || v == Verb.AbortOp || v == Verb.Rebase || v == Verb.Reset
-}
-
-fn describe(a: Action, r: Snapshot) -> str {
-    let to = r.head()
-    let target = if a.target.len() >= 40 && !a.target.contains("/") { short_id(a.target) } else { scope_label(a.target) }
-    let side = if a.merge { " This is a merge, so Git uses its changes against its first parent." } else { "" }
-    let oid = short_id(a.target)
-    match a.verb {
-        .Track => "Create a local branch that tracks $target and switch to it."
-        .Create => if r.oid.is_empty() { "Choose a branch name for your first commit." }
-            else { "Create a branch from $target and switch to it in this working tree." }
-        .Rename => "Rename local branch $target. Its remote branch will keep the original name."
-        .Delete => "Delete local branch $target. Git will refuse to remove an unmerged branch. The remote branch stays in place."
-        .Merge => "Merge $target into $to. Git may fast-forward or create a merge commit."
-        .Rebase => "Replay commits from $to on top of $target. This rewrites local commit IDs. Coordinate with anyone sharing the branch."
-        .Pick => "Apply the changes from $oid as a new commit on $to.$side"
-        .Revert => "Create a new commit on $to that reverses the changes in $oid.$side"
-        .Detach => "Check out $oid with a detached HEAD. Create a branch to keep any new commits you make here."
-        .Tag => "Create a local tag at $oid."
-        .Reset => "Point $to at $oid. Commits after it leave the branch. Choose what happens to their changes."
-        .Pull => "Fetch ${a.remote}/${a.head} and merge it into $to. Git may fast-forward or create a merge commit."
-        .DeleteRemote => "Delete ${a.head} from ${a.remote} for everyone who uses it. Any local branch with this name stays."
-        .OpenPull => if a.publish.is_empty() { "Ask to merge ${a.head} on GitHub." }
-            else { "Push ${a.head} to ${a.remote}, then ask to merge it on GitHub." }
-        .Push => "Push local branch $to and set its upstream to the remote branch below. This will publish commits."
-        .ContinueOp => "Continue the current $target with the resolved files you staged."
-        .AbortOp => "Abort the current $target. Git will try to restore the pre-operation state. Your conflict resolutions may be lost."
-        _ => a.verb.label()
-    }
-}
-
 priv fn form_field(mut v: ui.View<Msg>, title: str, hint: str, value: str, f: Field) {
     v.col(if f == Field.Body { "body" } else { "name" }, ui.Box { gap: 6.0 }) { mut v =>
         label(mut v, "label", title, SOFT, 12.5)

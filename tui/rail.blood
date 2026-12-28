@@ -1,0 +1,126 @@
+namespace dal_gitgraph
+
+// One row of the graph in characters. Lanes stand two columns apart, so a line has a
+// column of its own in between to lean into when it moves over by one lane.
+
+const UP: u8 = 1
+const DOWN: u8 = 2
+const LEFT: u8 = 4
+const RIGHT: u8 = 8
+
+@derive(Copy, Eq)
+enum Mark { None, Node, Head, Slash, Backslash }
+
+@derive(Copy, Eq)
+struct Rail { arms: u8 = 0, mark: Mark = .None, rgb: u32 = 0 }
+
+fn Rail.glyph(r: Rail) -> str {
+    match r.mark {
+        .Node => return "●"
+        .Head => return "○"
+        .Slash => return "╱"
+        .Backslash => return "╲"
+        .None => {}
+    }
+    match r.arms {
+        0 => " "
+        1 | 2 | 3 => "│"
+        4 | 8 | 12 => "─"
+        5 => "╯"
+        9 => "╰"
+        6 => "╮"
+        10 => "╭"
+        7 => "┤"
+        11 => "├"
+        14 => "┬"
+        13 => "┴"
+        _ => "┼"
+    }
+}
+
+/// Upright lines keep their colour where another line meets or crosses them.
+priv fn draw(mut cells: Vec<Rail>, x: u64, arms: u8, rgb: u32) {
+    if x >= cells.len() { return }
+    let upright = cells[x].arms & (UP | DOWN)
+    if cells[x].arms == 0 || (upright == 0 && (arms & (UP | DOWN)) != 0) { cells[x].rgb = rgb }
+    cells[x].arms = cells[x].arms | arms
+}
+
+/// A level run between two columns. It passes behind the upright lines on its way.
+priv fn level(mut cells: Vec<Rail>, from: u64, to: u64, rgb: u32) {
+    for x in from + 1..to {
+        if x < cells.len() && (cells[x].arms & (UP | DOWN)) == 0 && cells[x].mark == Mark.None { draw(mut cells, x, LEFT | RIGHT, rgb) }
+    }
+}
+
+priv fn lean(mut cells: Vec<Rail>, x: u64, mark: Mark, rgb: u32) {
+    if x < cells.len() { cells[x] = Rail { mark, rgb } }
+}
+
+/// The graph beside the commit at `index`. A line that moves left does so on the row it
+/// arrives at, as `●─╯`, and one that moves right on the row it leaves, as `●─╮`.
+fn rail_row(log: Vec<Commit>, index: u64, lanes: u64, head: str) -> Vec<Rail> {
+    let commit = log[index]
+    let n = std.num.max(lanes, commit.lane + 1)
+    let cells: Vec<Rail> = Vec.filled(n * 2 + 1, Rail {})
+    let leaning: Vec<bool> = Vec.filled(n + 1, false)
+    let upright: Vec<bool> = Vec.filled(n + 1, false)
+    let leaving: Vec<bool> = Vec.filled(n + 1, false)
+    let node = commit.lane
+    for e in commit.edges { if e.from_lane != node && e.to_lane == e.from_lane + 1 { leaving[e.from_lane] = true } }
+    if index > 0 {
+        // Upright lines first, so that level ones can see what they cross.
+        for e in log[index - 1].edges {
+            if e.to_lane < e.from_lane { continue }
+            upright[e.to_lane] = true
+            if !leaving[e.to_lane] { draw(mut cells, e.to_lane * 2, UP, lane_ink(e.color)) }
+        }
+        for e in log[index - 1].edges {
+            if e.to_lane >= e.from_lane { continue }
+            if e.from_lane == e.to_lane + 1 && e.to_lane != node { leaning[e.to_lane] = true }
+        }
+    }
+    for e in commit.edges {
+        if e.to_lane > e.from_lane { continue }
+        // A line that leans over this row reaches its column only below it.
+        if leaning[e.from_lane] && !upright[e.from_lane] && e.from_lane != node { continue }
+        draw(mut cells, e.from_lane * 2, DOWN, lane_ink(e.color))
+    }
+    if index > 0 {
+        for e in log[index - 1].edges {
+            if e.to_lane >= e.from_lane { continue }
+            let ink = lane_ink(e.color)
+            if leaning[e.to_lane] && e.from_lane == e.to_lane + 1 {
+                if leaving[e.to_lane] { draw(mut cells, e.from_lane * 2, UP | DOWN, ink) }
+                else { lean(mut cells, e.to_lane * 2 + 1, .Slash, ink) }
+                continue
+            }
+            level(mut cells, e.to_lane * 2, e.from_lane * 2, ink)
+            draw(mut cells, e.from_lane * 2, UP | LEFT, ink)
+            draw(mut cells, e.to_lane * 2, RIGHT, ink)
+        }
+    }
+    for e in commit.edges {
+        if e.to_lane <= e.from_lane { continue }
+        let ink = lane_ink(e.color)
+        if leaving[e.from_lane] && e.to_lane == e.from_lane + 1 {
+            if !leaning[e.from_lane] { lean(mut cells, e.from_lane * 2 + 1, .Backslash, ink) }
+            continue
+        }
+        level(mut cells, e.from_lane * 2, e.to_lane * 2, ink)
+        draw(mut cells, e.from_lane * 2, RIGHT, ink)
+        draw(mut cells, e.to_lane * 2, DOWN | LEFT, ink)
+    }
+    cells[node * 2] = Rail { mark: if commit.oid == head { .Head } else { .Node }, rgb: lane_ink(commit.color) }
+    cells
+}
+
+/// The lines that run on beside an open commit's details.
+fn rail_passing(commit: Commit, lanes: u64) -> Vec<Rail> {
+    let cells: Vec<Rail> = Vec.filled(std.num.max(lanes, commit.lane + 1) * 2 + 1, Rail {})
+    for e in commit.edges {
+        let lane = if e.to_lane > e.from_lane { e.to_lane } else { e.from_lane }
+        draw(mut cells, lane * 2, UP | DOWN, lane_ink(e.color))
+    }
+    cells
+}

@@ -1,0 +1,83 @@
+namespace dal_gitgraph
+
+@derive(Copy)
+struct DiffLook { split: bool = false, wrap: bool = true, whole: bool = false, width: f32 = 0.0 }
+
+/// Columns a character takes. East Asian characters and emoji take two.
+priv fn columns_of(n: u32) -> u64 {
+    if (n >= 0x300 && n <= 0x36f) || n == 0x200d || (n >= 0xfe00 && n <= 0xfe0f) { 0 }
+    else if (n >= 0x1100 && n <= 0x115f) || (n >= 0x2e80 && n <= 0xd7a3) || (n >= 0xf900 && n <= 0xfaff)
+        || (n >= 0xff00 && n <= 0xff60) || n >= 0x1f000 { 2 }
+    else { 1 }
+}
+
+/// The character at `i`, and how many bytes it takes.
+priv fn character(text: str, i: u64) -> (u32, u64) {
+    let b = text.byte(i).to_u32()
+    let size: u64 = if b < 0x80 { 1 } else if b < 0xe0 { 2 } else if b < 0xf0 { 3 } else { 4 }
+    if size == 1 || i + size > text.len() { return (b, 1) }
+    let n = if size == 2 { b & 0x1f } else if size == 3 { b & 0x0f } else { b & 0x07 }
+    for k in 1..size { n = (n << 6) | (text.byte(i + k).to_u32() & 0x3f) }
+    (n, size)
+}
+
+struct Folded { rows: Vec<Span>, indent: u64 = 0 }
+
+/// Break a line where an editor would: after a space, a slash or a comma. Later rows
+/// keep the line's own indent.
+fn fold(text: str, columns: u64, wrap: bool) -> Folded {
+    let limit = std.num.max(columns, 8u64)
+    let indent: u64 = 0
+    while indent < text.len() && text.byte(indent) == 32 { indent += 1 }
+    let out = Folded { rows: [], indent: if wrap { std.num.min(indent, limit / 2) } else { 0u64 } }
+    let from: u64 = 0
+    let used: u64 = 0
+    let stop: u64 = 0
+    let after_stop: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let (c, size) = character(text, i)
+        let wide = columns_of(c)
+        let room = if out.rows.is_empty() { limit } else { limit - out.indent }
+        if wide > 0 && used + wide > room && !(wrap && c == 32) {
+            if !wrap { break }
+            let cut = if stop > from { stop } else { i }
+            out.rows.push(Span { from, to: cut })
+            used = if stop > from { used - after_stop } else { 0u64 }
+            from = cut
+        }
+        used += wide
+        i += size
+        if c == 32 || c == 47 || c == 44 || c == 59 {
+            // Leading spaces are the indent, not a place to break.
+            if i > indent { stop = i; after_stop = used }
+        }
+    }
+    out.rows.push(Span { from, to: i })
+    out
+}
+
+/// Part of a line in one colour. A marked one changed inside a rewritten line.
+@derive(Copy, Eq)
+struct Piece { from: u64, to: u64, rgb: u32, marked: bool = false }
+
+fn code_pieces(line: Line, r: Span, inks: Vec<Ink>, plain: u32) -> Vec<Piece> {
+    let list: Vec<Piece> = []
+    let at = r.from
+    while at < r.to {
+        let end = r.to
+        let rgb = plain
+        let marked = false
+        for m in line.marks {
+            if at >= m.from && at < m.to { marked = true; end = std.num.min(end, m.to) }
+            else if m.from > at { end = std.num.min(end, m.from) }
+        }
+        for c in inks {
+            if at >= c.from && at < c.to { rgb = c.rgb; end = std.num.min(end, c.to) }
+            else if c.from > at { end = std.num.min(end, c.from) }
+        }
+        list.push(Piece { from: at, to: end, rgb, marked })
+        at = end
+    }
+    list
+}

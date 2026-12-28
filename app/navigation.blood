@@ -47,13 +47,6 @@ fn tabs(s: State, mut v: ui.View<Msg>) {
     }
 }
 
-fn scope_label(full: str) -> str {
-    for prefix in ["refs/heads/", "refs/remotes/", "refs/tags/"] {
-        if full.starts_with(prefix) { return full.strip_prefix(prefix) ?? full.clone() }
-    }
-    full.clone()
-}
-
 /// Open below the control itself. A keyboard press has no position, so the
 /// panel then falls back to the toolbar's lower edge.
 priv fn dropdown(mut v: ui.View<Msg>, key: str, text: str, width: f32, panel: Panel, open: bool, help: str) {
@@ -69,10 +62,6 @@ priv fn dropdown(mut v: ui.View<Msg>, key: str, text: str, width: f32, panel: Pa
     v.on_input { move e => if e.kind is .Down { button: .Left, .. } {
         .Send(.Drop(panel, Spot { x: e.rect.x, y: e.rect.y + e.rect.h + 1.0, w: e.rect.w }))
     } else { .Pass } }
-}
-
-priv fn summary(names: Vec<str>) -> str {
-    match names.len() { 0 => "Show All", 1 => scope_label(names[0]), n => "$n selected" }
 }
 
 fn check_row(mut v: ui.View<Msg>, key: str, title: str, on: bool, move msg: Msg, face: u8 = ui.FACE_REGULAR) {
@@ -138,4 +127,17 @@ fn operation_bar(r: Snapshot, mut v: ui.View<Msg>) {
         button(mut v, "abort", "Abort…", .Start(.AbortOp, r.operation.clone()), .Plain, "", 26.0)
         button(mut v, "continue", "Continue…", .Start(.ContinueOp, r.operation.clone()), .Plain, "", 26.0)
     }
+}
+
+/// The button beside the tabs. Returns the width it takes.
+fn update_pill(s: State, mut v: ui.View<Msg>) -> f32 {
+    let u = s.updater
+    if !u.has_news() { return 0.0 }
+    if u.action() is .Some(title) {
+        button(mut v, "update", title, .NextUpdateStep, if u.problem.is_empty() { .Bright } else { .Plain }, "arrow.down.circle", 24.0)
+        return 150.0
+    }
+    let text = if u.stage == Stage.Installing { "Installing update…" } else { "Downloading ${u.percent()}%" }
+    label(mut v, "update", text, MUTED, 12.0)
+    130.0
 }

@@ -26,6 +26,21 @@ fn keys(s: State, mut v: ui.View<Msg>) {
     v.key(.Down, .{}, .Step(1))
 }
 
+fn sheet_id(layer: str) -> ui.Id { ui.key("root").child(layer).child("sheet") }
+
+fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    respond(mut s, move msg)
+    match s.focus {
+        .Keep => {}
+        .Clear => cmds.focus(ui.NO_KEY)
+        .Path => cmds.focus(sheet_id("modal").child("content").child("path").child("input"))
+        .Filter => cmds.focus(sheet_id("popover").child("filter"))
+        .Query => cmds.focus(ui.key("root").child("workspace").child("nav").child("tools").child("find").child("query"))
+        .Name => cmds.focus(sheet_id("modal").child("form").child("name").child("input"))
+    }
+    s.focus = .Keep
+}
+
 fn draw(_id: ui.app.Main, s: State, mut v: ui.View<Msg>) {
     v.stack("root", ui.Box { h: .Fill, style: surface(mut v, BG) }) { mut v =>
         if s.panel == Panel.None { keys(s, mut v) }

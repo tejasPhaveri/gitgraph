@@ -1,0 +1,300 @@
+namespace dal_gitgraph
+
+const USAGE: str = "DAL-gitgraph in a terminal.
+
+  dal-gitgraph-tui [PATH...]     open these repositories, or the one you are in
+
+  --no-session                   don't read or save tabs and settings
+  --self-update                  install the newest release
+  --version                      print the version"
+
+struct Launch {
+    paths: Vec<str> = []
+    clean: bool = false
+    version: bool = false
+    help: bool = false
+    self_update: bool = false
+    feed: str = ""
+    // Print one frame for tests and pictures: --render 120x40 --press Enter,Tab
+    render: str = ""
+    press: str = ""
+    wrong: str = ""
+}
+
+fn launch_options(args: Vec<str>) -> Launch {
+    let o = Launch {}
+    let i: u64 = 0
+    while i < args.len() {
+        let value = args.get_cloned(i + 1) ?? ""
+        match args[i] {
+            "--repo" => { o.paths.push(value.clone()); i += 1 }
+            "--no-session" => o.clean = true
+            "--version" => o.version = true
+            "--help" | "-h" => o.help = true
+            "--self-update" => o.self_update = true
+            "--update-feed" => { o.feed = value.clone(); i += 1 }
+            "--render" => { o.render = value.clone(); o.clean = true; i += 1 }
+            "--press" => { o.press = value.clone(); i += 1 }
+            _ => if args[i].starts_with("-") { o.wrong = args[i].clone() } else { o.paths.push(args[i].clone()) }
+        }
+        i += 1
+    }
+    o
+}
+
+/// The repositories from the command line, or the one around the current folder. Anywhere
+/// else, the tabs from last time come back.
+fn boot(g: Git, o: Launch, session: Session) -> State needs { std.sys.Fs, std.sys.Process } {
+    let s = State { recent: session.recents.clone(), layout: session.layout, split_diff: session.split_diff, no_wrap: session.no_wrap,
+        whole_files: session.whole_files, destinations: session.destinations.clone() }
+    let paths = o.paths.clone()
+    let problem = ""
+    if paths.is_empty() { paths.push(".") }
+    for path in paths {
+        try {
+            let root = resolve_root(g, path)?
+            if !s.has_tab(root) { s.projects.push(Project { repo: Snapshot { root } }) }
+        } catch { Problem { message } => problem = "$path\n$message" }
+    }
+    if s.projects.is_empty() && o.paths.is_empty() {
+        for root in session.projects { if std.sys.Fs.exists(root) ?? false { s.projects.push(Project { repo: Snapshot { root: root.clone() } }) } }
+        if !s.projects.is_empty() { s.active = std.num.min(session.selected, s.projects.len() - 1) }
+        problem = ""
+    }
+    for p in s.projects { recent(mut s.recent, p.repo.root) }
+    if !problem.is_empty() { report(mut s, problem) }
+    else if s.projects.is_empty() { s.panel = .Projects }
+    if !s.projects.is_empty() {
+        s.persist = true
+        s.pulls_wanted = s.projects[s.active].repo.root.clone()
+        refresh(mut s)
+    }
+    s
+}
+
+/// The clipboard belongs to the terminal you are looking at, on whichever machine that is.
+fn copy_out(text: str) -> bool needs { std.sys.Stdio, std.sys.Env } {
+    let sequence = terminal.clip_seq_for(text, terminal.caps_from_env().mux)
+    if sequence.is_empty() { return false }
+    std.sys.Stdio.write_out(std.bytes.of_str(sequence).view_of()) catch { std.sys.IoError { .. } => return false }
+    true
+}
+
+/// A browser can open only on the machine in front of you. Elsewhere, copy the link.
+fn has_browser() -> bool needs { std.sys.Env } {
+    if std.sys.Env.var("SSH_CONNECTION").is_some() { return false }
+    std.os.target() is .MacOs || std.sys.Env.var("DISPLAY").is_some() || std.sys.Env.var("WAYLAND_DISPLAY").is_some()
+}
+
+fn carry_out(mut x: Screen, g: Git, file: str) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if !x.s.url.is_empty() {
+        let url = x.s.url.clone()
+        x.s.url = ""
+        let opener = if std.os.target() is .MacOs { "/usr/bin/open" } else { "xdg-open" }
+        let opened = has_browser() && (url.starts_with("https://") || url.starts_with("http://")) && (try run_tool(g, opener, [url.clone()], 10)) is .Ok(_)
+        if opened { x.s.note = "Opened in your browser" }
+        else { x.s.note = if copy_out(url) { "Link copied: $url" } else { url.clone() } }
+    }
+    if !x.s.copy.is_empty() {
+        x.s.note = if copy_out(x.s.copy) { "Sent to your terminal's clipboard" } else { "Too much to copy" }
+        x.s.copy = ""
+    }
+    if x.s.persist {
+        x.s.persist = false
+        try { save_session(file, x.s.session())? } catch { std.sys.IoError { .. } => x.s.note = "Could not save open projects." }
+    }
+}
+
+/// Once a second: let messages fade, refresh quietly, and look for updates now and then.
+fn second(mut x: Screen) -> bool {
+    x.seconds += 1
+    let changed = false
+    if x.s.note.is_empty() || x.s.busy() { x.noted = 0 }
+    else {
+        x.noted += 1
+        if x.noted >= 5 { x.noted = 0; respond(mut x.s, .Dismiss); changed = true }
+    }
+    if x.seconds % 15 == 0 && !x.s.busy() && !x.s.projects.is_empty() && x.s.panel == Panel.None { respond(mut x.s, .AutoRefresh) }
+    if x.s.updater.checks_itself() && (x.seconds == 15 || x.seconds % 3600 == 0) { respond(mut x.s, .CheckUpdate(false)) }
+    changed || x.s.updater.moving()
+}
+
+fn work(g: Git, jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Answer>, inbox: std.sync.Channel<Act>, waker: terminal.Waker)
+        needs { std.sys.Process, std.sys.Fs, terminal.TermWakeSys } {
+    loop {
+        let job = jobs.recv() catch { std.sync.ChannelClosed {} => break }
+        if replies.try_send(do_job(g, move job)) is .Err(_) { break }
+        let _ = inbox.try_send(.Wake)
+        let _ = waker.wake()
+    }
+}
+
+fn update_work(g: Git, orders: std.sync.Channel<Order>, news: std.sync.Channel<News>, inbox: std.sync.Channel<Act>, waker: terminal.Waker)
+        needs { std.sys.Process, std.sys.Fs, terminal.TermWakeSys } {
+    loop {
+        let order = orders.recv() catch { std.sync.ChannelClosed {} => break }
+        if news.try_send(do_step(g, order)) is .Err(_) { break }
+        let _ = inbox.try_send(.Wake)
+        let _ = waker.wake()
+    }
+}
+
+fn tick(stop: std.sync.Channel<bool>, inbox: std.sync.Channel<Act>, waker: terminal.Waker) needs { terminal.TermWakeSys } {
+    loop {
+        if !(stop.recv_timeout(1000000000) is .Err(.Timeout)) { break }
+        let _ = inbox.try_send(.Second)
+        let _ = waker.wake()
+    }
+}
+
+fn hand_over(mut x: Screen, jobs: std.sync.Channel<Job>, pulls: std.sync.Channel<Job>, orders: std.sync.Channel<Order>) {
+    if move x.s.pending is .Some(job) {
+        x.s.pending = .None
+        if jobs.try_send(move job) is .Err(_) { x.s.running = ""; report(mut x.s, "Could not queue a Git command.") }
+    } else { x.s.pending = .None }
+    if !x.s.pulls_wanted.is_empty() {
+        let _ = pulls.try_send(Job { kind: .Pulls, root: x.s.pulls_wanted.clone() })
+        x.s.pulls_wanted = ""
+        x.s.pulls_loading = true
+    }
+    if move x.s.updater.order is .Some(order) { if orders.try_send(move order) is .Err(_) { x.s.updater.stage = .Idle } }
+    x.s.updater.order = .None
+}
+
+fn take_in(mut x: Screen, replies: std.sync.Channel<Answer>, news: std.sync.Channel<News>) {
+    loop {
+        let .Ok(answer) = replies.try_recv() else { break }
+        finish(mut x.s, move answer)
+    }
+    loop {
+        let .Ok(item) = news.try_recv() else { break }
+        hear(mut x.s, move item)
+    }
+}
+
+fn frame(mut x: Screen, mut v: tui.View<Act>) {
+    x.width = v.width().to_u64()
+    x.height = v.height().to_u64()
+    arrange(mut x)
+    x.diff_top = std.num.min(x.diff_top, x.patch_end())
+    if x.typing() is .Some(f) { let _ = editor(mut x, f) }
+    draw_screen(x, mut v)
+}
+
+priv fn key_code(name: str) -> u32 {
+    match name {
+        "Enter" => terminal.KEY_ENTER
+        "Tab" => terminal.KEY_TAB
+        "Esc" => terminal.KEY_ESCAPE
+        "Up" => terminal.KEY_UP
+        "Down" => terminal.KEY_DOWN
+        "Left" => terminal.KEY_LEFT
+        "Right" => terminal.KEY_RIGHT
+        "PgDn" => terminal.KEY_PAGE_DOWN
+        "End" => terminal.KEY_END
+        _ => if name.is_empty() { 0 } else { name.byte(0).to_u32() }
+    }
+}
+
+/// Run every waiting Git command here and now.
+fn settle(mut x: Screen, g: Git) needs { std.sys.Process, std.sys.Fs } {
+    for _ in 0..20 {
+        if move x.s.pending is .Some(job) { x.s.pending = .None; finish(mut x.s, do_job(g, move job)) } else { x.s.pending = .None; break }
+    }
+}
+
+/// Draw without a terminal. Keys that would change the repository work here too.
+fn print_frame(mut x: Screen, g: Git, o: Launch) -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } {
+    let (w, h) = match try o.render.split_once("x") {
+        .Ok(size) => (std.num.parse_u64(size.before) ?? 120, std.num.parse_u64(size.after) ?? 40)
+        .Err(_) => (120u64, 40u64)
+    }
+    let app = tui.TestApp.new<Act>(std.num.clamp(w, 20u64, 500u64).to_u16(), std.num.clamp(h, 5u64, 300u64).to_u16())
+    settle(mut x, g)
+    app.draw { mut v => frame(mut x, mut v) }
+    for name in o.press.split(",") {
+        if name.is_empty() { continue }
+        let _ = key(mut x, key_code(name), 0, terminal.KEY_PRESS)
+        settle(mut x, g)
+        app.draw { mut v => frame(mut x, mut v) }
+    }
+    app.resize(w.to_u16(), h.to_u16())
+    app.draw { mut v => frame(mut x, mut v) }
+    say(app.ansi_str())
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys } {
+        let o = launch_options(std.os.args())
+        if o.version { return say("$APP_NAME $APP_VERSION") }
+        if o.help { return say(USAGE) }
+        if !o.wrong.is_empty() { std.sys.Stdio.eprintln("Unknown option ${o.wrong}\n\n$USAGE"); return 2 }
+        let g = git_host()
+        if o.self_update { return self_update(g, find_place(settings_base()), o.feed) }
+        let base = if o.clean { "" } else { settings_base() }
+        let file = session_file(base, "DAL-gitgraph-tui")
+        let session = load_session(file)
+        let x = Screen { s: boot(g, o, session) }
+        if !o.render.is_empty() { return print_frame(mut x, g, o) }
+        x.s.updater = Updater { place: find_place(base), feed: o.feed.clone(), manual: session.manual_updates }
+        let config = tui.RunConfig { title: APP_NAME }
+        let rt = tui.Runtime.new<Act>(100, 30, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
+        let wake = terminal.WakeChannel.open()
+        defer terminal.WakeChannel.close(move wake)
+        let waker = wake.waker()
+        let inbox = std.sync.Channel.unbounded<Act>()
+        let jobs = std.sync.Channel.unbounded<Job>()
+        let pulls = std.sync.Channel.unbounded<Job>()
+        let replies = std.sync.Channel.unbounded<Answer>()
+        let orders = std.sync.Channel.unbounded<Order>()
+        let news = std.sync.Channel.unbounded<News>()
+        let stop = std.sync.Channel.unbounded<bool>()
+        defer inbox.release()
+        defer jobs.release()
+        defer pulls.release()
+        defer replies.release()
+        defer orders.release()
+        defer news.release()
+        defer stop.release()
+        let status = scope {
+            let worker = fork { work(g, jobs, replies, inbox, waker) }
+            let github = fork { work(g, pulls, replies, inbox, waker) }
+            let updates = fork { update_work(g, orders, news, inbox, waker) }
+            let clock = fork { tick(stop, inbox, waker) }
+            hand_over(mut x, jobs, pulls, orders)
+            let status = tui.run(mut rt, mut x, config, wake, inbox,
+                { mut x, mut v => frame(mut x, mut v) },
+                { mut x, move act =>
+                    let quiet = false
+                    match move act {
+                        .Wake => take_in(mut x, replies, news)
+                        .Second => quiet = !second(mut x)
+                        other => act_on(mut x, move other)
+                    }
+                    carry_out(mut x, g, file)
+                    hand_over(mut x, jobs, pulls, orders)
+                    if x.s.quit { x.farewell = "Updated to version ${x.s.updater.offer.version}. Start dal-gitgraph-tui again to use it."; .Quit }
+                    else if quiet { .None } else { .Redraw }
+                },
+                { mut x, ev, rx =>
+                    let leave = hear_event(mut x, ev, rx)
+                    carry_out(mut x, g, file)
+                    hand_over(mut x, jobs, pulls, orders)
+                    let still = if ev is .Mouse { kind, .. } { kind != terminal.MOUSE_PRESS && kind != terminal.MOUSE_SCROLL_UP && kind != terminal.MOUSE_SCROLL_DOWN } else { false }
+                    if leave { .Quit } else if still { .None } else { .Redraw }
+                })
+            jobs.close()
+            pulls.close()
+            orders.close()
+            stop.close()
+            worker.join_ok()
+            github.join_ok()
+            updates.join_ok()
+            clock.join_ok()
+            status
+        }
+        if !x.farewell.is_empty() { return say(x.farewell) }
+        if !std.sys.Stdio.is_tty(1) { std.sys.Stdio.eprintln("Run dal-gitgraph-tui in a terminal."); return 1 }
+        if status == 0 { 0 } else { 1 }
+    }
+}

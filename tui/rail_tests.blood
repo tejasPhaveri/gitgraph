@@ -1,0 +1,52 @@
+namespace dal_gitgraph
+
+/// Commits named by one letter, newest first: "a:bc" is a merge of b and c.
+fn history(text: str) -> (Vec<Commit>, u64) {
+    let log: Vec<Commit> = []
+    for word in text.split(" ") {
+        let parents: Vec<str> = []
+        for i in 2..std.num.max(2u64, word.len()) { parents.push(word[i..i + 1].clone()) }
+        log.push(Commit { oid: word[0..1].clone(), parents })
+    }
+    let lanes = connect(mut log)
+    (log, lanes)
+}
+
+fn rail_text(cells: Vec<Rail>) -> str {
+    let out = ""
+    for c in cells { out.push(c.glyph()) }
+    out.trim_end()
+}
+
+fn drawn(text: str) -> Vec<str> {
+    let (log, lanes) = history(text)
+    let out: Vec<str> = []
+    for i in 0..log.len() { out.push(rail_text(rail_row(log, i, lanes, log[0].oid))) }
+    out
+}
+
+test "a branch leaves on the row of its merge and joins on the row of its parent" {
+    assert drawn("a:b b:c c") == ["○", "●", "●"]
+    assert drawn("a:bc b:d c:d d") == ["○─╮", "● │", "│ ●", "●─╯"]
+}
+
+test "a line keeps its column between the rows it touches" {
+    let shapes = ["a:bc b:d c:e d:f e:f f", "a:bcd b:e c:e d:e e", "a:b b:cd c:e d:ef e:g f:g g",
+        "a:d b:d c:d d", "a:bc b:de c:d d:f e:f f:g g", "a:e b:ce c:d d:e e", "a:bc c:f b:de d:f e:f f"]
+    for shape in shapes {
+        let (log, lanes) = history(shape)
+        for i in 1..log.len() {
+            let above = rail_row(log, i - 1, lanes, "")
+            let here = rail_row(log, i, lanes, "")
+            for x in 0..here.len() {
+                // A line that leans changes column on the way, so it is checked by eye.
+                let leans = false
+                for k in (if x > 0 { x - 1 } else { 0 })..std.num.min(x + 2, here.len()) {
+                    for cell in [above[k], here[k]] { if cell.mark == Mark.Slash || cell.mark == Mark.Backslash { leans = true } }
+                }
+                if leans || above[x].mark != Mark.None || here[x].mark != Mark.None { continue }
+                assert ((above[x].arms & DOWN) != 0) == ((here[x].arms & UP) != 0)
+            }
+        }
+    }
+}

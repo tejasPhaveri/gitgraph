@@ -74,7 +74,8 @@ fn this_system() -> str {
     let arm = std.os.host_cpu() is .Aarch64
     if std.os.target() is .MacOs { return if arm { "macos-arm64" } else { "macos-x64" } }
     if std.os.target() is .Windows { return if arm { "windows-arm64" } else { "windows-x64" } }
-    if arm { "linux-arm64" } else { "linux-amd64" }
+    let kind = if TERMINAL { "-tui" } else { "" }
+    if arm { "linux-arm64$kind" } else { "linux-amd64$kind" }
 }
 
 /// Decide from the path alone, so a development build never replaces itself.
@@ -87,9 +88,18 @@ fn mac_target(exe: str) -> Place {
     Place { target: app }
 }
 
+/// The terminal app is one file, wherever the user keeps it. Only a copy under its
+/// installed name updates, so a build in this repository stays as it is.
+fn terminal_target(exe: str) -> Place {
+    if !(std.os.target() is .Linux) { return Place { reason: "The terminal app updates itself on Linux only." } }
+    if filename(exe) != "dal-gitgraph-tui" { return Place { reason: "Name this file dal-gitgraph-tui to get updates." } }
+    Place { target: exe.clone() }
+}
+
 fn find_place(base: str) -> Place needs { std.sys.Process, std.sys.Fs } {
     let exe = std.sys.Process.self_path() catch { std.sys.IoError { .. } => return Place { reason: "Could not find the installed app." } }
-    let place = if std.os.target() is .MacOs { mac_target(exe) }
+    let place = if TERMINAL { terminal_target(exe) }
+        else if std.os.target() is .MacOs { mac_target(exe) }
         else if std.os.target() is .Windows {
             let folder = std.path.parent(slashes(exe)) ?? ""
             if std.sys.Fs.exists(std.path.join(folder, "unins000.exe")) ?? false { Place { target: exe } }
@@ -97,7 +107,7 @@ fn find_place(base: str) -> Place needs { std.sys.Process, std.sys.Fs } {
         } else if exe == "/usr/lib/dal-gitgraph/DAL-gitgraph" { Place { target: exe } }
         else { Place { reason: "This copy wasn't installed from the Ubuntu package, so it doesn't update itself." } }
     if base.is_empty() { return Place { reason: if place.reason.is_empty() { "There is no folder to keep updates in." } else { place.reason.clone() } } }
-    place.folder = std.path.join(std.path.join(base, APP_NAME), "updates")
+    place.folder = std.path.join(std.path.join(base, APP_NAME), if TERMINAL { "updates-tui" } else { "updates" })
     place
 }
 
@@ -265,7 +275,10 @@ fn reported_version(g: Git, exe: str) -> str needs { std.sys.Process } fails { P
 
 priv fn rehearse(g: Git, o: Order, file: str) needs { std.sys.Process, std.sys.Fs } fails { Problem } {
     let expected = "$APP_NAME ${o.offer.version}"
-    let found = if std.os.target() is .MacOs {
+    let found = if TERMINAL {
+        let _ = run_tool(g, "/bin/chmod", ["755", file.clone()])?
+        reported_version(g, file)?
+    } else if std.os.target() is .MacOs {
         let app = staged_app(o.place)
         try { if std.sys.Fs.exists(app)? { std.sys.Fs.remove_tree(app)? } }
         catch { std.sys.IoError { .. } => fail Problem { message: "Could not write to ${o.place.folder}." } }
@@ -296,7 +309,8 @@ fn install_update(g: Git, o: Order) needs { std.sys.Process, std.sys.Fs } fails 
     let file = o.place.package(o.offer)
     if o.place.target.is_empty() { fail Problem { message: o.place.reason.clone() } }
     if !is_package(file, o.offer) { fail Problem { message: "The downloaded update has changed. Download it again." } }
-    if std.os.target() is .MacOs { install_app(g, o)? }
+    if TERMINAL { install_file(g, o, file)? }
+    else if std.os.target() is .MacOs { install_app(g, o)? }
     else if std.os.target() is .Windows { install_exe(g, o, file)? }
     else {
         let root = run_tool(g, "/usr/bin/id", ["-u"])?.trim() == "0"
@@ -322,6 +336,18 @@ priv fn install_app(g: Git, o: Order) needs { std.sys.Process, std.sys.Fs } fail
             let _ = discard_file(beside)
             fail Problem { message: "macOS did not allow the app to be replaced. The current version is unchanged." }
         }
+    }
+}
+
+/// Linux keeps running the old file after a new one takes its name.
+priv fn install_file(g: Git, o: Order, file: str) needs { std.sys.Process, std.sys.Fs } fails { Problem } {
+    let target = o.place.target.clone()
+    let fresh = "$target.new"
+    let refused = "You don't have permission to replace $target. The current version is unchanged."
+    let _ = std.sys.Fs.copy_file(file, fresh) catch { std.sys.IoError { .. } => fail Problem { message: refused } }
+    let _ = run_tool(g, "/bin/chmod", ["755", fresh.clone()])?
+    std.sys.Fs.rename(fresh, target) catch {
+        std.sys.IoError { .. } => { let _ = discard_file(fresh); fail Problem { message: refused } }
     }
 }
 
@@ -390,7 +416,8 @@ fn do_step(g: Git, o: Order) -> News needs { std.sys.Process, std.sys.Fs } {
             .Fetch => fetch_update(g, o)?
             .Install => {
                 install_update(g, o)?
-                if !relaunch(g, o.place) { news.problem = "Version ${o.offer.version} is installed. Close and reopen the app to use it." }
+                // A terminal app can't reopen itself in a terminal that has moved on.
+                if !TERMINAL && !relaunch(g, o.place) { news.problem = "Version ${o.offer.version} is installed. Close and reopen the app to use it." }
             }
         }
     } catch { Problem { message } => news.problem = move message }

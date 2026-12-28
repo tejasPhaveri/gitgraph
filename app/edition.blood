@@ -1,0 +1,5 @@
+namespace dal_gitgraph
+
+/// The window app. The terminal app in `tui/` shares most files here and has its own
+/// copy of this one.
+const TERMINAL: bool = false

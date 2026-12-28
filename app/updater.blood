@@ -101,16 +101,3 @@ fn hear(mut s: State, move news: News) {
     }
     if failed && news.step != Step.Check && s.panel == Panel.None { report(mut s, news.problem) }
 }
-
-/// The button beside the tabs. Returns the width it takes.
-fn update_pill(s: State, mut v: ui.View<Msg>) -> f32 {
-    let u = s.updater
-    if !u.has_news() { return 0.0 }
-    if u.action() is .Some(title) {
-        button(mut v, "update", title, .NextUpdateStep, if u.problem.is_empty() { .Bright } else { .Plain }, "arrow.down.circle", 24.0)
-        return 150.0
-    }
-    let text = if u.stage == Stage.Installing { "Installing update…" } else { "Downloading ${u.percent()}%" }
-    label(mut v, "update", text, MUTED, 12.0)
-    130.0
-}

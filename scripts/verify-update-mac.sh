@@ -12,7 +12,7 @@ zip=dist/old/DAL-gitgraph-0.0.1.zip
 if [ "${1:-}" = --old ] || [ ! -s "$zip" ]; then
     old="$stage/old"
     mkdir -p "$old/.build" dist/old
-    cp -R app assets scripts "$old/"
+    cp -R app tui assets scripts "$old/"
     ln -s "$root/.build/toolchain" "$old/.build/toolchain"
     "$old/scripts/version.sh" 0.0.1
     ditto dist/DAL-gitgraph.app "$old/DAL-gitgraph.app"

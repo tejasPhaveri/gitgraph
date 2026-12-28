@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 /// The terminal app, which updates by replacing its one file.
 const TERMINAL: bool = true

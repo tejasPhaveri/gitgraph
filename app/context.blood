@@ -1,8 +1,8 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 extern service ContextClicks {
-    fn install(host: u64) -> u64 = "dal_context_install"
-    fn probe(x: f64, y: f64) -> u64 = "dal_context_probe"
+    fn install(host: u64) -> u64 = "gitgraph_context_install"
+    fn probe(x: f64, y: f64) -> u64 = "gitgraph_context_probe"
 }
 
 /// Right-click, or Control-click as Mac users expect from a one-button mouse.

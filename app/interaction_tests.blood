@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 fn test_draw(s: State, mut v: ui.View<Msg>) { draw(ui.app.MAIN, s, mut v) }
 fn test_on(mut s: State, move m: Msg, move effects: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
@@ -73,7 +73,7 @@ test "native pointer hits and modal shielding use the actual welcome and project
 
 test "click a commit, read its details in place, open a file and create a branch" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-ui")?
+        let tmp = std.r#test.TempDir.with_prefix("gitgraph-ui")?
         defer tmp.close_quiet()
         let root = slashes(tmp.path())
         let g = git_host()
@@ -147,7 +147,7 @@ test "click a commit, read its details in place, open a file and create a branch
 
 test "project tabs keep independent searches, switch by shortcut, persist and reopen" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-tabs")?
+        let tmp = std.r#test.TempDir.with_prefix("gitgraph-tabs")?
         defer tmp.close_quiet()
         let one = slashes(tmp.join("app")?)
         let two = slashes(tmp.join("docs")?)
@@ -193,11 +193,11 @@ test "project tabs keep independent searches, switch by shortcut, persist and re
 
 test "renamed app restores previous tabs until the new session is saved" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-session")?
+        let tmp = std.r#test.TempDir.with_prefix("gitgraph-session")?
         defer tmp.close_quiet()
         let base = slashes(tmp.path())
-        let legacy = std.path.join(slashes(tmp.join("Switchyard")?), "session.json")
-        let current = std.path.join(slashes(tmp.join("DAL-gitgraph")?), "session.json")
+        let legacy = std.path.join(slashes(tmp.join("DAL-gitgraph")?), "session.json")
+        let current = std.path.join(slashes(tmp.join("gitgraph")?), "session.json")
         let previous = Session { projects: ["one", "two"], selected: 1, recents: ["two", "one", "three"] }
         let empty = Session {}
         assert session_file(base) == current

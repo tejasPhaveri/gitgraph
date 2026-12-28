@@ -1,8 +1,8 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 test "a branch can be named before the first commit" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-first")?
+        let tmp = std.r#test.TempDir.with_prefix("gitgraph-first")?
         defer tmp.close_quiet()
         let g = git_host()
         let root = slashes(tmp.path())
@@ -14,7 +14,7 @@ test "a branch can be named before the first commit" {
 
 test "merge conflict is reported with fresh state, abort restores the starting branch" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-conflict")?
+        let tmp = std.r#test.TempDir.with_prefix("gitgraph-conflict")?
         defer tmp.close_quiet()
         let g = git_host()
         let root = slashes(tmp.path())
@@ -42,7 +42,7 @@ test "merge conflict is reported with fresh state, abort restores the starting b
 
 test "cherry-pick, revert, renamed files and binary patches" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-pick")?
+        let tmp = std.r#test.TempDir.with_prefix("gitgraph-pick")?
         defer tmp.close_quiet()
         let root = slashes(tmp.path())
         let g = git_host()
@@ -77,7 +77,7 @@ test "cherry-pick, revert, renamed files and binary patches" {
 
 test "a missing nested repository never falls back to its parent" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-parent")?
+        let tmp = std.r#test.TempDir.with_prefix("gitgraph-parent")?
         defer tmp.close_quiet()
         let g = git_host()
         let root = slashes(tmp.path())
@@ -98,7 +98,7 @@ test "a missing nested repository never falls back to its parent" {
 
 test "repository worker responds off the window thread and drains after close" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-jobs")?
+        let tmp = std.r#test.TempDir.with_prefix("gitgraph-jobs")?
         defer tmp.close_quiet()
         let g = git_host()
         let root = slashes(tmp.path())

@@ -1,7 +1,7 @@
 #!/bin/sh
 # A real throwaway repository for local walkthroughs and render tests. No network.
 set -eu
-base=$(mktemp -d "${TMPDIR:-/tmp}/dal-gitgraph-sample.XXXXXXXX")
+base=$(mktemp -d "${TMPDIR:-/tmp}/gitgraph-sample.XXXXXXXX")
 base=$(cd "$base" && pwd -P)
 trap 'echo "Sample files are in $base" >&2' EXIT
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null

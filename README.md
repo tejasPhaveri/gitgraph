@@ -1,10 +1,10 @@
-# DAL-gitgraph
+# gitgraph
 
-DAL-gitgraph is a Git graph client in the style of VS Code's Git Graph. It ships as two apps: a standalone native desktop client (macOS, Ubuntu, Windows) and a terminal (TUI) git graph for code on servers and other machines.
+gitgraph is a Git graph client in the style of VS Code's Git Graph. It ships as two apps: a standalone native desktop client (macOS, Ubuntu, Windows) and a terminal (TUI) git graph for code on servers and other machines.
 
-![DAL-gitgraph desktop app showing the commit graph and three project tabs](docs/history.png)
+![gitgraph desktop app showing the commit graph and three project tabs](docs/history.png)
 
-![DAL-gitgraph terminal app showing the commit graph with a commit's details open](docs/terminal.png)
+![gitgraph terminal app showing the commit graph with a commit's details open](docs/terminal.png)
 
 ## What it does
 
@@ -16,11 +16,11 @@ DAL-gitgraph is a Git graph client in the style of VS Code's Git Graph. It ships
 
 ## Install the desktop app
 
-Download the package for your system from [GitHub Releases](https://github.com/tejasPhaveri/DAL-gitgraph/releases/latest). No GitHub login is needed to download.
+Download the package for your system from [GitHub Releases](https://github.com/tejasPhaveri/gitgraph/releases/latest). No GitHub login is needed to download.
 
 ### macOS (Apple Silicon, macOS 15+)
 
-Unzip `DAL-gitgraph-macOS-arm64.zip`, move `DAL-gitgraph.app` to Applications, and open it from there. The app uses an ad-hoc signature and is not notarized, so macOS may block the first launch: open **System Settings**, **Privacy & Security**, then choose **Open Anyway**. You can also [build locally](docs/building.md#macos-apple-silicon).
+Unzip `gitgraph-macOS-arm64.zip`, move `gitgraph.app` to Applications, and open it from there. The app uses an ad-hoc signature and is not notarized, so macOS may block the first launch: open **System Settings**, **Privacy & Security**, then choose **Open Anyway**. You can also [build locally](docs/building.md#macos-apple-silicon).
 
 ### Ubuntu 24.04 and 26.04 LTS
 
@@ -28,13 +28,13 @@ Download the `amd64` or `arm64` package (`dpkg --print-architecture` prints your
 
 ```sh
 sudo apt update
-sudo apt install "./dal-gitgraph_0.4.1_$(dpkg --print-architecture).deb"
-dal-gitgraph
+sudo apt install "./gitgraph_0.4.1_$(dpkg --print-architecture).deb"
+gitgraph
 ```
 
 ### Windows 10 and 11 (experimental)
 
-Run `DAL-gitgraph-Windows-x64-Setup.exe` on a 64-bit x86 PC with [Git for Windows](https://git-scm.com/download/win) installed. It installs for your user with no administrator rights. The setup program is not code-signed, so SmartScreen may warn you: choose **More info**, then **Run anyway**.
+Run `gitgraph-Windows-x64-Setup.exe` on a 64-bit x86 PC with [Git for Windows](https://git-scm.com/download/win) installed. It installs for your user with no administrator rights. The setup program is not code-signed, so SmartScreen may warn you: choose **More info**, then **Run anyway**.
 
 ## In a terminal on Linux
 
@@ -43,11 +43,11 @@ A single executable for Linux (`amd64` or `arm64`) that needs only Git and the C
 ```sh
 case "$(uname -m)" in aarch64) arch=arm64 ;; *) arch=amd64 ;; esac
 mkdir -p ~/.local/bin
-curl -fL "https://github.com/tejasPhaveri/DAL-gitgraph/releases/latest/download/dal-gitgraph-tui-linux-$arch" -o ~/.local/bin/dal-gitgraph-tui
-chmod +x ~/.local/bin/dal-gitgraph-tui
+curl -fL "https://github.com/tejasPhaveri/gitgraph/releases/latest/download/gitgraph-tui-linux-$arch" -o ~/.local/bin/gitgraph-tui
+chmod +x ~/.local/bin/gitgraph-tui
 ```
 
-Run `dal-gitgraph-tui` inside a repository (add `~/.local/bin` to `PATH` if needed). Press **?** for keys.
+Run `gitgraph-tui` inside a repository (add `~/.local/bin` to `PATH` if needed). Press **?** for keys.
 
 In-app updates and pull request features use the [GitHub CLI](https://cli.github.com) and need `gh auth login`. Installing does not.
 

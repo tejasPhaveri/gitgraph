@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 const DETAILS: f32 = 250.0
 

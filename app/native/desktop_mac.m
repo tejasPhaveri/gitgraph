@@ -3,7 +3,7 @@
 #import <AppKit/AppKit.h>
 
 // Returns the length of the chosen path, 0 when the user cancels and -1 on failure.
-int64_t dal_desktop_pick_folder(uint8_t *out, uint64_t size) {
+int64_t gitgraph_desktop_pick_folder(uint8_t *out, uint64_t size) {
     @autoreleasepool {
         if (NSApp == nil || !NSThread.isMainThread) return -1;
         NSOpenPanel *panel = NSOpenPanel.openPanel;
@@ -21,7 +21,7 @@ int64_t dal_desktop_pick_folder(uint8_t *out, uint64_t size) {
     }
 }
 
-int32_t dal_desktop_open_url(const uint8_t *text, uint64_t size) {
+int32_t gitgraph_desktop_open_url(const uint8_t *text, uint64_t size) {
     @autoreleasepool {
         NSString *s = [[NSString alloc] initWithBytes:text length:size encoding:NSUTF8StringEncoding];
         NSURL *url = s ? [NSURL URLWithString:s] : nil;

@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 fn keys(s: State, mut v: ui.View<Msg>) {
     let cmd = ui.Mods { cmd: true }

@@ -1,8 +1,8 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 extern service Desktop {
-    fn pick_folder(mut out: [u8]) -> i64 = "dal_desktop_pick_folder"
-    fn open_url(url: [u8]) -> i32 = "dal_desktop_open_url"
+    fn pick_folder(mut out: [u8]) -> i64 = "gitgraph_desktop_pick_folder"
+    fn open_url(url: [u8]) -> i32 = "gitgraph_desktop_open_url"
 }
 
 fn choose_folder() -> FolderResult needs { Desktop, std.sys.Process } {

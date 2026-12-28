@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 /// Column widths in characters. A hidden or squeezed-out one is zero.
 @derive(Copy, Eq)

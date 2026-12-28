@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 // One row of the graph in characters. Lanes stand two columns apart, so a line has a
 // column of its own in between to lean into when it moves over by one lane.

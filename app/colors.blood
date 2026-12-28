@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 // Surfaces and ink are specified in sRGB. The native renderer blends in linear space.
 const BG: u32 = 0x191919

@@ -1,8 +1,8 @@
-namespace dal_gitgraph
+namespace gitgraph
 
-const USAGE: str = "DAL-gitgraph in a terminal.
+const USAGE: str = "gitgraph in a terminal.
 
-  dal-gitgraph-tui [PATH...]     open these repositories, or the one you are in
+  gitgraph-tui [PATH...]     open these repositories, or the one you are in
 
   --no-session                   don't read or save tabs and settings
   --icons on|off                 rounded shapes and icons. They are on by themselves in
@@ -259,7 +259,7 @@ pub fn main() -> u8 {
         let g = git_host()
         if o.self_update { return self_update(g, find_place(settings_base()), o.feed) }
         let base = if o.clean { "" } else { settings_base() }
-        let file = session_file(base, "DAL-gitgraph-tui")
+        let file = session_file(base, "gitgraph-tui")
         let session = load_session(file)
         let x = Screen { s: boot(g, o, session) }
         let program = std.sys.Env.var("TERM_PROGRAM") ?? ""
@@ -304,7 +304,7 @@ pub fn main() -> u8 {
                     }
                     carry_out(mut x, g, file)
                     hand_over(mut x, jobs, pulls, orders, pace)
-                    if x.s.quit { x.farewell = "Updated to version ${x.s.updater.offer.version}. Start dal-gitgraph-tui again to use it."; .Quit }
+                    if x.s.quit { x.farewell = "Updated to version ${x.s.updater.offer.version}. Start gitgraph-tui again to use it."; .Quit }
                     else if quiet { .None } else { .Redraw }
                 },
                 { mut x, ev, rx =>
@@ -325,7 +325,7 @@ pub fn main() -> u8 {
             status
         }
         if !x.farewell.is_empty() { return say(x.farewell) }
-        if !std.sys.Stdio.is_tty(1) { std.sys.Stdio.eprintln("Run dal-gitgraph-tui in a terminal."); return 1 }
+        if !std.sys.Stdio.is_tty(1) { std.sys.Stdio.eprintln("Run gitgraph-tui in a terminal."); return 1 }
         if status == 0 { 0 } else { 1 }
     }
 }

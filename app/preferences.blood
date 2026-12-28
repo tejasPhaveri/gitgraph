@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 /// The name and email in the user's global Git configuration.
 @derive(Eq)

@@ -13,17 +13,17 @@ Install Apple's Command Line Tools and Git. The first build downloads the [pinne
 ```sh
 make mac
 make verify
-open dist/DAL-gitgraph.app
+open dist/gitgraph.app
 ```
 
 Make targets:
 
-- `make mac` — checks version consistency, fetches packages, runs `check`, `lint`, and native tests, builds and ad-hoc signs `dist/DAL-gitgraph.app`, renders the welcome screen headlessly, and writes `dist/DAL-gitgraph-macOS-arm64.zip`.
+- `make mac` — checks version consistency, fetches packages, runs `check`, `lint`, and native tests, builds and ad-hoc signs `dist/gitgraph.app`, renders the welcome screen headlessly, and writes `dist/gitgraph-macOS-arm64.zip`.
 - `make verify` — extracts the ZIP, checks the signature, `arm64` architecture, and linked libraries, renders all screens, runs a live window test with a real right-click, and verifies that sample repository status and refs are unchanged. Needs a signed-in Mac desktop with Metal.
 - `make test` — fetches packages and runs `check`, `lint`, and the native test suite.
 - `make run` — runs the desktop app directly (`./scripts/blood run`).
-- `make icon` — rebuilds `assets/DAL-gitgraph.icns` and `assets/DAL-gitgraph.png` using Swift and `iconutil`.
-- `make source` — writes `dist/DAL-gitgraph-source.zip`.
+- `make icon` — rebuilds `assets/gitgraph.icns` and `assets/gitgraph.png` using Swift and `iconutil`.
+- `make source` — writes `dist/gitgraph-source.zip`.
 
 ## Ubuntu (desktop package and Linux terminal app)
 
@@ -36,11 +36,11 @@ make ubuntu ARCH=arm64
 
 `scripts/ubuntu.Dockerfile` runs three stages:
 
-1. **Build (`ubuntu:24.04`)**: downloads and verifies Blood 0.0.23 and [wgpu-native v29.0.1.1](https://github.com/gfx-rs/wgpu-native/releases/tag/v29.0.1.1). `scripts/linux-cc.sh` wraps Clang 19 to enable `-fgnu-inline-asm` only for the pinned UI package's Linux files that declare ELF `.deplibs` dependencies. Runs checks, lint, and native tests for both apps, bundles `libwgpu_native.so` under `/usr/lib/dal-gitgraph` with notices in `/usr/share/doc/dal-gitgraph/copyright`, and verifies the terminal binary links only standard C/GCC libraries.
+1. **Build (`ubuntu:24.04`)**: downloads and verifies Blood 0.0.23 and [wgpu-native v29.0.1.1](https://github.com/gfx-rs/wgpu-native/releases/tag/v29.0.1.1). `scripts/linux-cc.sh` wraps Clang 19 to enable `-fgnu-inline-asm` only for the pinned UI package's Linux files that declare ELF `.deplibs` dependencies. Runs checks, lint, and native tests for both apps, bundles `libwgpu_native.so` under `/usr/lib/gitgraph` with notices in `/usr/share/doc/gitgraph/copyright`, and verifies the terminal binary links only standard C/GCC libraries.
 2. **Verify desktop (`ubuntu:24.04`)**: installs the `.deb`, verifies installed files and the renderer path, renders eight screens, runs live windows on Xvfb (X11) and Weston (Wayland) as an unprivileged user, and checks that Git state, refs, and session files are unchanged. The resulting `.deb` installers were also tested on Ubuntu 26.04 LTS.
 3. **Verify terminal (`ubuntu:24.04` with only `git`, no desktop libraries)**: renders terminal screens and runs a live pseudo-terminal check without changing the repository or session.
 
-Only after all checks pass are `dal-gitgraph_<version>_<arch>.deb` and `dal-gitgraph-tui-linux-<arch>` exported to `dist/`.
+Only after all checks pass are `gitgraph_<version>_<arch>.deb` and `gitgraph-tui-linux-<arch>` exported to `dist/`.
 
 ## Terminal app (local development)
 
@@ -59,7 +59,7 @@ Blood's [Windows support](https://github.com/anomalyco/blood/blob/v0.0.23/docs/w
 pwsh -File .\scripts\build-windows.ps1
 ```
 
-The script downloads and verifies Blood 0.0.23, runs fetch, check, lint, release build, and native tests, runs a live window smoke test on a temporary repository, and writes `DAL-gitgraph-Windows-x64.exe` and `DAL-gitgraph-Windows-x64-Setup.exe` to `dist/`.
+The script downloads and verifies Blood 0.0.23, runs fetch, check, lint, release build, and native tests, runs a live window smoke test on a temporary repository, and writes `gitgraph-Windows-x64.exe` and `gitgraph-Windows-x64-Setup.exe` to `dist/`.
 
 On macOS, `make windows-check` compiles the Blood modules to `x86_64-pc-windows-msvc` COFF object files. Native C compilation, linking, and Windows runtime require a Windows build.
 

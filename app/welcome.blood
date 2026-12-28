@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 fn recents(mut v: ui.View<Msg>, items: Vec<str>, max_items: u64, width: f32) {
     if items.is_empty() { return }

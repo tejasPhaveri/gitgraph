@@ -2,11 +2,11 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleDisplayName</key><string>DAL-gitgraph</string>
-    <key>CFBundleName</key><string>DAL-gitgraph</string>
-    <key>CFBundleExecutable</key><string>DAL-gitgraph</string>
-    <key>CFBundleIconFile</key><string>DAL-gitgraph</string>
-    <key>CFBundleIdentifier</key><string>io.github.devaccel-labs.dal-gitgraph</string>
+    <key>CFBundleDisplayName</key><string>gitgraph</string>
+    <key>CFBundleName</key><string>gitgraph</string>
+    <key>CFBundleExecutable</key><string>gitgraph</string>
+    <key>CFBundleIconFile</key><string>gitgraph</string>
+    <key>CFBundleIdentifier</key><string>io.github.tejasphaveri.gitgraph</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleVersion</key><string>0.4.1</string>
     <key>CFBundleShortVersionString</key><string>0.4.1</string>
@@ -15,8 +15,8 @@
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
-    <key>NSDesktopFolderUsageDescription</key><string>DAL-gitgraph uses Git in the project folders you open.</string>
-    <key>NSDocumentsFolderUsageDescription</key><string>DAL-gitgraph uses Git in the project folders you open.</string>
-    <key>NSDownloadsFolderUsageDescription</key><string>DAL-gitgraph uses Git in the project folders you open.</string>
+    <key>NSDesktopFolderUsageDescription</key><string>gitgraph uses Git in the project folders you open.</string>
+    <key>NSDocumentsFolderUsageDescription</key><string>gitgraph uses Git in the project folders you open.</string>
+    <key>NSDownloadsFolderUsageDescription</key><string>gitgraph uses Git in the project folders you open.</string>
 </dict>
 </plist>

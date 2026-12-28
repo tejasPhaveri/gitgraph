@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 // The parts every screen is built from. Terminals that draw rounded ends and icons
 // themselves get them. Everywhere else the same parts are plain blocks and letters.

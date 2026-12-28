@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 fn tab_strip() -> ui.Id { ui.key("root").child("workspace").child("tabs") }
 
@@ -11,7 +11,7 @@ fn visit(mut w: ui.Scene<Msg>, mut s: State, id: ui.Id) {
 
 test "search finds commits by either hash length, author, date and message" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-find")?
+        let tmp = std.r#test.TempDir.with_prefix("gitgraph-find")?
         defer tmp.close_quiet()
         let g = git_host()
         let root = slashes(tmp.path())
@@ -69,7 +69,7 @@ test "search finds commits by either hash length, author, date and message" {
 
 test "the branches dropdown filters names, takes several choices and shows all again" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-choose")?
+        let tmp = std.r#test.TempDir.with_prefix("gitgraph-choose")?
         defer tmp.close_quiet()
         let g = git_host()
         let root = slashes(tmp.path())
@@ -114,7 +114,7 @@ test "the branches dropdown filters names, takes several choices and shows all a
 
 test "the authors dropdown narrows history to the chosen people" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-people")?
+        let tmp = std.r#test.TempDir.with_prefix("gitgraph-people")?
         defer tmp.close_quiet()
         let g = git_host()
         let root = slashes(tmp.path())
@@ -152,7 +152,7 @@ fn titles(s: State) -> str {
 
 test "a branch's menu checks it out, scopes the graph and starts a pull request" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-branch")?
+        let tmp = std.r#test.TempDir.with_prefix("gitgraph-branch")?
         defer tmp.close_quiet()
         let g = git_host()
         let root = slashes(tmp.path())
@@ -204,7 +204,7 @@ test "a branch's menu checks it out, scopes the graph and starts a pull request"
 
 test "columns hide from the header menu, resize by dragging and stay that way" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-columns")?
+        let tmp = std.r#test.TempDir.with_prefix("gitgraph-columns")?
         defer tmp.close_quiet()
         let g = git_host()
         let root = slashes(tmp.path())
@@ -266,7 +266,7 @@ test "column widths fit the window and dragging never swallows a neighbour" {
 
 test "settings save one global identity and one destination for each repository" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-settings")?
+        let tmp = std.r#test.TempDir.with_prefix("gitgraph-settings")?
         defer tmp.close_quiet()
         let root = slashes(tmp.join("app")?)
         std.sys.Fs.make_dir_all(root)?

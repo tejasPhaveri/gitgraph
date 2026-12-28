@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 /// Git is the only repository engine. Keep operands as individual argv entries, including
 /// pathspecs, and preserve the caller's credential helpers and SSH agent.

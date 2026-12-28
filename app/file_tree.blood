@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 /// One line of the file tree: a folder, or the file at `index`.
 struct Leaf { name: str, depth: u64, file: Option<u64> = .None }

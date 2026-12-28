@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 priv fn form_field(mut v: ui.View<Msg>, title: str, hint: str, value: str, f: Field) {
     v.col(if f == Field.Body { "body" } else { "name" }, ui.Box { gap: 6.0 }) { mut v =>

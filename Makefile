@@ -14,7 +14,7 @@ test:
 run:
 	./scripts/blood run
 tui:
-	./scripts/tui.sh build dal_gitgraph.main -o "$(CURDIR)/.build/tui-dev"
+	./scripts/tui.sh build gitgraph.main -o "$(CURDIR)/.build/tui-dev"
 	./.build/tui-dev
 tui-test:
 	./scripts/tui.sh pkg fetch
@@ -22,10 +22,10 @@ tui-test:
 	./scripts/tui.sh lint
 	GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null BLOOD_NO_VERDICT_CACHE=1 ./scripts/tui.sh test --engine native --show-output
 icon:
-	mkdir -p .build/packaging/DAL-gitgraph.iconset
-	swift scripts/icon.swift .build/packaging/DAL-gitgraph.iconset
-	iconutil -c icns .build/packaging/DAL-gitgraph.iconset -o assets/DAL-gitgraph.icns
-	cp .build/packaging/DAL-gitgraph.iconset/icon_256x256.png assets/DAL-gitgraph.png
+	mkdir -p .build/packaging/gitgraph.iconset
+	swift scripts/icon.swift .build/packaging/gitgraph.iconset
+	iconutil -c icns .build/packaging/gitgraph.iconset -o assets/gitgraph.icns
+	cp .build/packaging/gitgraph.iconset/icon_256x256.png assets/gitgraph.png
 sample:
 	./scripts/sample.sh
 verify:

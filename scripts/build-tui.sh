@@ -9,15 +9,15 @@ case "$(uname -m)" in
     *) echo "Unsupported architecture $(uname -m)" >&2; exit 1 ;;
 esac
 version=$(./scripts/version.sh)
-exe="$root/dist/dal-gitgraph-tui-linux-$arch"
+exe="$root/dist/gitgraph-tui-linux-$arch"
 mkdir -p dist
 ./scripts/tui.sh pkg fetch
 ./scripts/tui.sh check
 ./scripts/tui.sh lint
 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null BLOOD_NO_VERDICT_CACHE=1 \
     ./scripts/tui.sh test --engine native --show-output --all-errors
-./scripts/tui.sh build dal_gitgraph.main --release -o "$exe"
-test "$("$exe" --version)" = "DAL-gitgraph $version"
+./scripts/tui.sh build gitgraph.main --release -o "$exe"
+test "$("$exe" --version)" = "gitgraph $version"
 
 # A server has the C library and little else, so nothing more may creep in.
 needed=$(patchelf --print-needed "$exe")

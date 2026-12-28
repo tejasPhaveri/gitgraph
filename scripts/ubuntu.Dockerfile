@@ -30,10 +30,10 @@ RUN LIMIT="$LIMIT" /src/scripts/verify-ubuntu.sh
 # A server has no display and none of the desktop libraries, so neither does this image.
 FROM ubuntu:24.04 AS verify-tui
 RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
-COPY --from=build /src/dist/dal-gitgraph-tui-* /out/
+COPY --from=build /src/dist/gitgraph-tui-* /out/
 COPY scripts/verify-tui.sh scripts/sample.sh /src/scripts/
 USER ubuntu
-RUN /src/scripts/verify-tui.sh /out/dal-gitgraph-tui-*
+RUN /src/scripts/verify-tui.sh /out/gitgraph-tui-*
 
 FROM scratch AS package
 COPY --from=verify /out/ /

@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 @derive(Copy)
 struct DiffLook { split: bool = false, wrap: bool = true, whole: bool = false, width: f32 = 0.0 }

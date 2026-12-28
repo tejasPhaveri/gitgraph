@@ -8,7 +8,7 @@ trap 'rm -rf "$scratch"' EXIT
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null TMPDIR="$scratch" HOME="$scratch/home"
 export TERM=xterm-256color XDG_CONFIG_HOME="$scratch/config"
 mkdir -m 700 "$HOME"
-exe="$scratch/dal-gitgraph-tui"
+exe="$scratch/gitgraph-tui"
 install -m 755 "${1:?Give the program to try.}" "$exe"
 repo=$("$root/scripts/sample.sh")
 git -C "$repo" status -z --porcelain=v2 >"$scratch/before"
@@ -35,5 +35,5 @@ git -C "$repo" status -z --porcelain=v2 >"$scratch/after"
 git -C "$repo" show-ref >"$scratch/refs-after"
 cmp "$scratch/before" "$scratch/after"
 cmp "$scratch/refs" "$scratch/refs-after"
-test ! -e "$XDG_CONFIG_HOME/DAL-gitgraph-tui"
+test ! -e "$XDG_CONFIG_HOME/gitgraph-tui"
 echo 'Verified the terminal app without changing the repository or a session.'

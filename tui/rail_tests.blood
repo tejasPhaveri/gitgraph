@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 /// Commits named by one letter, newest first: "a:bc" is a merge of b and c.
 fn history(text: str) -> (Vec<Commit>, u64) {

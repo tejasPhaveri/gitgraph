@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 @derive(Copy, Eq)
 enum Column { Graph, Description, Date, Author, Commit }

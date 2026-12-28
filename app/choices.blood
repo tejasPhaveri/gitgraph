@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 /// One line of a menu. An empty title draws a divider.
 struct Item {

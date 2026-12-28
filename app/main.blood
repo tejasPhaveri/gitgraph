@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 struct Launch {
     paths: Vec<str> = []
@@ -103,7 +103,7 @@ fn script_panel(g: Git, mut s: State, opts: Launch, root: str) needs { std.sys.F
             s.panel = .Authors
         }
         "settings" => {
-            s.updater.place = Place { target: "/Applications/DAL-gitgraph.app" }
+            s.updater.place = Place { target: "/Applications/gitgraph.app" }
             s.updater.checked = true
             s.identity = Identity { name: "Mira Chen", email: "mira@example.invalid" }
             s.base = s.destination(s.projects[i].repo)
@@ -123,7 +123,7 @@ fn script_panel(g: Git, mut s: State, opts: Launch, root: str) needs { std.sys.F
         }
         "help" => s.panel = .Help
         "offered" | "downloading" | "ready" => {
-            s.updater.place = Place { target: "/Applications/DAL-gitgraph.app" }
+            s.updater.place = Place { target: "/Applications/gitgraph.app" }
             s.updater.offer = Offer { version: "9.0.0", size: 100 }
             s.updater.done = 43
             s.updater.stage = match opts.panel { "offered" => .Offered, "ready" => .Ready, _ => .Fetching }

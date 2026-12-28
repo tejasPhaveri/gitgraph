@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 fn sample(count: u64, changed: u64) -> Patch {
     let data = "@@ -1,$count +1,$count @@\n"
@@ -77,7 +77,7 @@ test "wrapping and collapsing are on until turned off" {
 
 test "a preview hides the rest of the file and copies the ordinary patch" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-diff")?
+        let tmp = std.r#test.TempDir.with_prefix("gitgraph-diff")?
         defer tmp.close_quiet()
         let p = slashes(tmp.path())
         let g = git_host()

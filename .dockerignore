@@ -16,5 +16,5 @@
 !assets/Blood/*
 !assets/wgpu-native/
 !assets/wgpu-native/*
-!assets/dal-gitgraph.desktop
-!assets/DAL-gitgraph.png
+!assets/gitgraph.desktop
+!assets/gitgraph.png

@@ -1,6 +1,6 @@
-namespace dal_gitgraph
+namespace gitgraph
 
-const APP_NAME: str = "DAL-gitgraph"
+const APP_NAME: str = "gitgraph"
 
 // scripts/version.sh keeps this in step with package.blood and Info.plist.
 const APP_VERSION: str = "0.4.1"

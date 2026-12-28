@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 /// One line on screen: a row of the diff, and which of its wrapped lines this is.
 @derive(Copy, Eq)

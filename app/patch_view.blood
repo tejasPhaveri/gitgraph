@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 /// Menlo on a Mac, registered when the window opens. Elsewhere the system's own.
 const CODE_FACE: u8 = 16u8

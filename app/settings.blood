@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 /// Suggest branches while the typed name isn't one of them.
 fn destination_field(mut v: ui.View<Msg>, r: Snapshot, value: str, width: f32) {

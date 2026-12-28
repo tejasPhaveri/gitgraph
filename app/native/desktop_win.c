@@ -6,7 +6,7 @@
 #include <string.h>
 
 // Returns the length of the chosen path, 0 when the user cancels and -1 on failure.
-int64_t dal_desktop_pick_folder(uint8_t *out, uint64_t size) {
+int64_t gitgraph_desktop_pick_folder(uint8_t *out, uint64_t size) {
     int64_t result = -1;
     HRESULT init = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     if (FAILED(init) && init != RPC_E_CHANGED_MODE) return -1;
@@ -35,7 +35,7 @@ done:
     return result;
 }
 
-int32_t dal_desktop_open_url(const uint8_t *text, uint64_t size) {
+int32_t gitgraph_desktop_open_url(const uint8_t *text, uint64_t size) {
     wchar_t url[4096];
     if (size == 0 || size > 4095) return 0;
     int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)text, (int)size, url, 4095);
@@ -57,9 +57,9 @@ static BOOL CALLBACK set_icons(HWND window, LPARAM file) {
 
 // Runs once the window exists. The setup program puts the icon beside the app. Without it the
 // window keeps the standard icon.
-uint64_t dal_context_install(uint64_t host) {
+uint64_t gitgraph_context_install(uint64_t host) {
     (void)host;
-    static const wchar_t name[] = L"DAL-gitgraph.ico";
+    static const wchar_t name[] = L"gitgraph.ico";
     wchar_t file[1024];
     DWORD n = GetModuleFileNameW(NULL, file, 1024);
     if (n == 0 || n >= 1024) return 1;

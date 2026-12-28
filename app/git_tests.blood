@@ -1,8 +1,8 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 test "Git takes literal arguments and preserves paths with spaces" {
     provide { std.sys.Host } {
-        let dir = std.r#test.TempDir.with_prefix("dal-gitgraph")?
+        let dir = std.r#test.TempDir.with_prefix("gitgraph")?
         defer dir.close_quiet()
         let g = git_host()
         let p = slashes(std.path.join(dir.path(), if std.os.target() is .Windows { " a repo ü" } else { "a repo ü " }))

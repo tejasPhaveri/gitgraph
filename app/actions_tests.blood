@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 fn apply(g: Git, p: str, v: Verb, target: str = "", text: str = "")
         needs { std.sys.Process, std.sys.Fs } fails { Problem } {
@@ -9,7 +9,7 @@ fn apply(g: Git, p: str, v: Verb, target: str = "", text: str = "")
 
 test "commit details name both people, every file and a readable diff" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-details")?
+        let tmp = std.r#test.TempDir.with_prefix("gitgraph-details")?
         defer tmp.close_quiet()
         let p = slashes(tmp.path())
         let g = git_host()
@@ -47,7 +47,7 @@ test "side by side pads the shorter half of an uneven change" {
 
 test "branch actions reject stale confirmations" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-actions")?
+        let tmp = std.r#test.TempDir.with_prefix("gitgraph-actions")?
         defer tmp.close_quiet()
         let g = git_host()
         let p = slashes(tmp.join("primary")?)
@@ -75,7 +75,7 @@ test "branch actions reject stale confirmations" {
 
 test "remote operations stay on a temporary local bare remote" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-remote")?
+        let tmp = std.r#test.TempDir.with_prefix("gitgraph-remote")?
         defer tmp.close_quiet()
         let g = git_host()
         let p = slashes(tmp.join("working")?)
@@ -128,7 +128,7 @@ test "remote operations stay on a temporary local bare remote" {
 
 test "a commit's menu offers the same actions everywhere, merges included" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-commit")?
+        let tmp = std.r#test.TempDir.with_prefix("gitgraph-commit")?
         defer tmp.close_quiet()
         let root = slashes(tmp.path())
         let g = git_host()

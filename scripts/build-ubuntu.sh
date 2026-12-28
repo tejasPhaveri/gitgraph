@@ -17,16 +17,16 @@ mkdir -p dist .build
 stage=$(mktemp -d "$root/.build/ubuntu.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 pkg="$stage/pkg"
-lib="$pkg/usr/lib/dal-gitgraph"
-doc="$pkg/usr/share/doc/dal-gitgraph"
-exe="$lib/DAL-gitgraph"
+lib="$pkg/usr/lib/gitgraph"
+doc="$pkg/usr/share/doc/gitgraph"
+exe="$lib/gitgraph"
 mkdir -p "$lib" "$doc" "$pkg/usr/bin" "$pkg/DEBIAN"
 ./scripts/blood pkg fetch
 ./scripts/blood check
 ./scripts/blood lint
 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null BLOOD_NO_VERDICT_CACHE=1 \
     ./scripts/blood test --engine native --show-output --all-errors
-./scripts/blood build dal_gitgraph.main --release -o "$exe"
+./scripts/blood build gitgraph.main --release -o "$exe"
 
 # Do not ship an executable that only implements the headless stubs.
 for so in libwgpu_native.so libwayland-client.so.0 libxcb.so.1 libharfbuzz.so.0; do
@@ -35,14 +35,14 @@ done
 install -m 644 "$renderer" "$lib/libwgpu_native.so"
 patchelf --set-rpath '$ORIGIN' "$exe"
 test "$(patchelf --print-rpath "$exe")" = '$ORIGIN'
-ln -s ../lib/dal-gitgraph/DAL-gitgraph "$pkg/usr/bin/dal-gitgraph"
-install -Dm644 assets/DAL-gitgraph.png "$pkg/usr/share/icons/hicolor/256x256/apps/dal-gitgraph.png"
-install -Dm644 assets/dal-gitgraph.desktop "$pkg/usr/share/applications/dal-gitgraph.desktop"
-desktop-file-validate "$pkg/usr/share/applications/dal-gitgraph.desktop"
+ln -s ../lib/gitgraph/gitgraph "$pkg/usr/bin/gitgraph"
+install -Dm644 assets/gitgraph.png "$pkg/usr/share/icons/hicolor/256x256/apps/gitgraph.png"
+install -Dm644 assets/gitgraph.desktop "$pkg/usr/share/applications/gitgraph.desktop"
+desktop-file-validate "$pkg/usr/share/applications/gitgraph.desktop"
 # Minimal Ubuntu images discard most of /usr/share/doc but preserve copyright.
 cat > "$doc/copyright" <<'END'
-DAL-gitgraph is distributed by Tejas Haveri under the MIT License.
-Source: https://github.com/tejasPhaveri/DAL-gitgraph
+gitgraph is distributed by Tejas Haveri under the MIT License.
+Source: https://github.com/tejasPhaveri/gitgraph
 Blood 0.0.23 (https://github.com/anomalyco/blood)
 wgpu-native v29.0.1.1 (https://github.com/gfx-rs/wgpu-native)
 END
@@ -53,7 +53,7 @@ for notice in assets/Blood/LICENSE assets/Blood/THIRD-PARTY-NOTICES.md assets/Bl
 done
 size=$(du -sk "$pkg/usr" | cut -f1)
 cat > "$pkg/DEBIAN/control" <<END
-Package: dal-gitgraph
+Package: gitgraph
 Version: $version
 Section: devel
 Priority: optional
@@ -62,12 +62,12 @@ Maintainer: Tejas Haveri <206373931+tejasPhaveri@users.noreply.github.com>
 Installed-Size: $size
 Depends: git (>= 2.39), ca-certificates, libc6 (>= 2.39), libgcc-s1, libwayland-client0, libxcb1, libxcb-randr0, libxkbcommon0, libfontconfig1, libfreetype6, libharfbuzz0b, fonts-dejavu-core, libvulkan1, mesa-vulkan-drivers, xdg-utils, zenity
 Recommends: gh, pkexec
-Homepage: https://github.com/tejasPhaveri/DAL-gitgraph
+Homepage: https://github.com/tejasPhaveri/gitgraph
 Description: Desktop Git client with graphical history
  Inspect branch history, search every commit, review diffs, manage branches
  and open GitHub pull requests using the system Git executable.
 END
-deb="dal-gitgraph_${version}_${arch}.deb"
+deb="gitgraph_${version}_${arch}.deb"
 dpkg-deb --root-owner-group -Zxz -z5 --build "$pkg" "$stage/$deb"
 mv "$stage/$deb" dist/
 printf 'Built %s/dist/%s\n' "$root" "$deb"

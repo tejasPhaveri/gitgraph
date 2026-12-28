@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 @derive(Copy, Eq)
 enum Panel { None, Projects, Form, Patch, Help, Error, Settings, Branches, Authors, BranchMenu, CommitMenu, ColumnMenu }

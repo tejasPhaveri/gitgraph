@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 /// Only the field being typed in is a real input. The rest show their text until they're chosen.
 fn field(x: Screen, f: Field, hint: str, width: u64, height: u64, behind: u32, mut v: tui.View<Act>) {

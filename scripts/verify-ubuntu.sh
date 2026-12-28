@@ -10,22 +10,22 @@ export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 export HOME="$scratch/home" XDG_RUNTIME_DIR="$scratch/run" XDG_CONFIG_HOME="$scratch/config"
 export TMPDIR="$scratch"
 mkdir -m 700 "$HOME" "$XDG_RUNTIME_DIR"
-exe=$(command -v dal-gitgraph)
+exe=$(command -v gitgraph)
 test -x "$exe"
-dpkg --verify dal-gitgraph >"$scratch/verification"
+dpkg --verify gitgraph >"$scratch/verification"
 if [ -s "$scratch/verification" ]; then cat "$scratch/verification"; exit 1; fi
-notice=/usr/share/doc/dal-gitgraph/copyright
+notice=/usr/share/doc/gitgraph/copyright
 grep -Fq 'Copyright (c) 2026 Anomaly' "$notice"
 grep -Fq 'Copyright (c) 2021 The gfx-rs developers' "$notice"
 test -x /usr/bin/zenity
 test -x /usr/bin/xdg-open
-test -s /usr/share/icons/hicolor/256x256/apps/dal-gitgraph.png
-test -s /usr/share/applications/dal-gitgraph.desktop
+test -s /usr/share/icons/hicolor/256x256/apps/gitgraph.png
+test -s /usr/share/applications/gitgraph.desktop
 # Ask the loader to resolve the installed launcher itself. ldd on a symlink
 # can incorrectly treat /usr/bin as the binary's $ORIGIN.
 LD_TRACE_LOADED_OBJECTS=1 "$exe" >"$scratch/shared"
 if grep -q 'not found' "$scratch/shared"; then cat "$scratch/shared"; exit 1; fi
-grep -Fq 'libwgpu_native.so => /usr/lib/dal-gitgraph/libwgpu_native.so' "$scratch/shared"
+grep -Fq 'libwgpu_native.so => /usr/lib/gitgraph/libwgpu_native.so' "$scratch/shared"
 repo=$("$root/scripts/sample.sh")
 git -C "$repo" status -z --porcelain=v2 >"$scratch/before"
 git -C "$repo" show-ref >"$scratch/refs"
@@ -67,5 +67,5 @@ git -C "$repo" status -z --porcelain=v2 >"$scratch/after"
 git -C "$repo" show-ref >"$scratch/refs-after"
 cmp "$scratch/before" "$scratch/after"
 cmp "$scratch/refs" "$scratch/refs-after"
-test ! -e "$XDG_CONFIG_HOME/DAL-gitgraph/session.json"
+test ! -e "$XDG_CONFIG_HOME/gitgraph/session.json"
 printf 'Verified installed package on %s without changing the repository or session.\n' "$(dpkg --print-architecture)"

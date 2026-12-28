@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 // Field names follow the JSON that the GitHub CLI prints.
 @derive(std.Json, Eq)

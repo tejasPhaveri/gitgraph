@@ -1,12 +1,12 @@
 # Guide
 
-DAL-gitgraph provides a desktop app (`DAL-gitgraph` / `dal-gitgraph`) and a terminal app (`dal-gitgraph-tui`) with the same graph, details, diffs, and Git actions.
+gitgraph provides a desktop app (`gitgraph` / `gitgraph`) and a terminal app (`gitgraph-tui`) with the same graph, details, diffs, and Git actions.
 
 ## Opening repositories
 
 ### Desktop app
 
-Choose **Open repository** to pick a trusted working tree or one of its subfolders. **Open by path** accepts absolute paths and home-relative paths starting with `~/`. Select **+** to open another tab. Click the DAL-gitgraph mark at the upper left or press **⌘T** (**Ctrl+T** on Ubuntu and Windows) to see all open tabs and recent folders.
+Choose **Open repository** to pick a trusted working tree or one of its subfolders. **Open by path** accepts absolute paths and home-relative paths starting with `~/`. Select **+** to open another tab. Click the gitgraph mark at the upper left or press **⌘T** (**Ctrl+T** on Ubuntu and Windows) to see all open tabs and recent folders.
 
 Command-line options:
 
@@ -19,7 +19,7 @@ On Ubuntu under WSL 2, install the Ubuntu package inside your Ubuntu 24.04 or 26
 
 ```sh
 cd ~/projects/my-repository
-dal-gitgraph --repo "$PWD"
+gitgraph --repo "$PWD"
 ```
 
 WSLg has not been tested directly on Windows.
@@ -30,14 +30,14 @@ To try the app without touching a personal repository, run this in a source chec
 repo=$(./scripts/sample.sh)
 set -- --no-session --repo "$repo" --repo "$repo/../Guide" --repo "$repo/../Waypoint QA" --repo "$repo"
 case "$(uname -s)" in
-    Darwin) open -n dist/DAL-gitgraph.app --args "$@" ;;
-    Linux) dal-gitgraph "$@" ;;
+    Darwin) open -n dist/gitgraph.app --args "$@" ;;
+    Linux) gitgraph "$@" ;;
 esac
 ```
 
 ### Terminal app
 
-Run `dal-gitgraph-tui` inside a repository, or pass one or more repository paths (or `--repo PATH`). It works over SSH or in an integrated terminal such as T3 Code and needs only Git and the C library, with no display.
+Run `gitgraph-tui` inside a repository, or pass one or more repository paths (or `--repo PATH`). It works over SSH or in an integrated terminal such as T3 Code and needs only Git and the C library, with no display.
 
 - **Mouse**: click a commit to open it, click a branch label for its menu, right-click a commit for the commit menu, scroll with the wheel, and drag scrollbars or the lower edge of the details card to resize it.
 - **Clipboard**: **y** and Copy menu items use OSC 52 where the terminal allows it. T3 Code's terminal does not support OSC 52, so single-line text is shown on screen: hold Shift, drag over it, and copy as usual.
@@ -110,27 +110,27 @@ Press **?** at any time to open the shortcuts list, and **Esc** to dismiss a pan
 
 ## Updates
 
-DAL-gitgraph checks for a new version 15 seconds after startup and then once an hour. When one is available, a button appears beside the tabs: **Update** downloads it, and **Restart to update** installs it and reopens your repositories. Settings shows your version, provides **Check for updates**, and lets you disable automatic checks.
+gitgraph checks for a new version 15 seconds after startup and then once an hour. When one is available, a button appears beside the tabs: **Update** downloads it, and **Restart to update** installs it and reopens your repositories. Settings shows your version, provides **Check for updates**, and lets you disable automatic checks.
 
-In-app updates use the [GitHub CLI](https://cli.github.com). Install `gh` and run `gh auth login` once. Downloading a release manually from [GitHub Releases](https://github.com/tejasPhaveri/DAL-gitgraph/releases/latest) does not require `gh`.
+In-app updates use the [GitHub CLI](https://cli.github.com). Install `gh` and run `gh auth login` once. Downloading a release manually from [GitHub Releases](https://github.com/tejasPhaveri/gitgraph/releases/latest) does not require `gh`.
 
 Before replacing anything, the app verifies that the release is newer, that its manifest (`update.json`) carries a valid Ed25519 signature from the project's key, and that the downloaded file matches the signed size and SHA-256 checksum. On macOS, Windows, and the Linux terminal app, it also runs the new binary once (`--version`) to verify that it starts; on Ubuntu desktop it checks the `.deb` package metadata. If any step fails, the installed version stays in place.
 
 - **macOS and Windows**: the app replaces itself and relaunches.
 - **Ubuntu desktop**: APT installs the `.deb` and your desktop asks for your password.
-- **Terminal app on Linux**: replaces its own executable, and you start it again yourself. Keep the filename `dal-gitgraph-tui` so self-updates stay enabled. Run `dal-gitgraph-tui --self-update` to update without opening the interface.
+- **Terminal app on Linux**: replaces its own executable, and you start it again yourself. Keep the filename `gitgraph-tui` so self-updates stay enabled. Run `gitgraph-tui --self-update` to update without opening the interface.
 
 ## Behavior, limits, and settings
 
-- DAL-gitgraph runs ordinary Git arguments with literal pathspecs and your existing Git configuration. Git hooks, filters, and credential helpers can run, so use trusted repositories. Remote operations run with terminal prompts disabled. There is no built-in login flow, clone wizard, force push, or conflict editor.
-- While idle, the active repository refreshes locally about every 15 seconds, and pull requests refresh about every two minutes. DAL-gitgraph checks the repository root and `HEAD` before applying edits. Git's own locking and conflict rules still apply. Local branch deletion uses `git branch -d`.
+- gitgraph runs ordinary Git arguments with literal pathspecs and your existing Git configuration. Git hooks, filters, and credential helpers can run, so use trusted repositories. Remote operations run with terminal prompts disabled. There is no built-in login flow, clone wizard, force push, or conflict editor.
+- While idle, the active repository refreshes locally about every 15 seconds, and pull requests refresh about every two minutes. gitgraph checks the repository root and `HEAD` before applying edits. Git's own locking and conflict rules still apply. Local branch deletion uses `git branch -d`.
 - Patch capture is bounded at 4 MiB, with up to 12,000 displayed lines split into pages. Non-UTF-8 paths fail closed. Use Git directly for larger output or unsupported paths.
 
 Open tabs, recent folders, column widths, diff view choices, pull request destinations, and update settings are saved in `session.json`:
 
-- **macOS (desktop)**: `~/Library/Application Support/DAL-gitgraph/session.json`
-- **Ubuntu (desktop)**: `~/.config/DAL-gitgraph/session.json` (honors an absolute `XDG_CONFIG_HOME`)
-- **Windows (desktop)**: `%LOCALAPPDATA%\DAL-gitgraph\session.json`
-- **Linux (terminal)**: `~/.config/DAL-gitgraph-tui/session.json` (separate from the desktop app; honors an absolute `XDG_CONFIG_HOME`)
+- **macOS (desktop)**: `~/Library/Application Support/gitgraph/session.json`
+- **Ubuntu (desktop)**: `~/.config/gitgraph/session.json` (honors an absolute `XDG_CONFIG_HOME`)
+- **Windows (desktop)**: `%LOCALAPPDATA%\gitgraph\session.json`
+- **Linux (terminal)**: `~/.config/gitgraph-tui/session.json` (separate from the desktop app; honors an absolute `XDG_CONFIG_HOME`)
 
-Downloaded updates are staged in an `updates` (desktop) or `updates-tui` (terminal) directory inside the `DAL-gitgraph` config folder. Pass `--no-session` to skip reading and writing session state.
+Downloaded updates are staged in an `updates` (desktop) or `updates-tui` (terminal) directory inside the `gitgraph` config folder. Pass `--no-session` to skip reading and writing session state.

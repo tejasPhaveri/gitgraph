@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 fn popover_style(mut v: ui.View<Msg>) -> ui.StyleId {
     v.style(ui.Style { radius: 4.0, bg: .Some(color(MENU)), border_w: 1.0, border: .Some(color(OUTLINE)), clip_children: true,

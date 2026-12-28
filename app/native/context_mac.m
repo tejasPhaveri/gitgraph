@@ -8,7 +8,7 @@ enum { EV_MOVE = 3, EV_DOWN = 4, EV_UP = 5, RIGHT_BUTTON = 1 << 16 };
 
 static uint64_t target;
 
-uint64_t dal_context_install(uint64_t host) {
+uint64_t gitgraph_context_install(uint64_t host) {
     bool first = target == 0;
     target = host;
     if (!first || host == 0) return 1;
@@ -29,7 +29,7 @@ uint64_t dal_context_install(uint64_t host) {
 }
 
 // The live window test sends a real AppKit event through the monitor above.
-uint64_t dal_context_probe(double x, double y) {
+uint64_t gitgraph_context_probe(double x, double y) {
     NSWindow *window = nil;
     for (NSWindow *w in NSApp.windows) if (w.isVisible && w.contentView) window = w;
     if (!window) return 0;

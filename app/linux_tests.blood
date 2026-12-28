@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 test "Linux settings honor absolute XDG locations and skip untrusted relative paths" {
     assert linux_settings_base("/srv/config", "/home/a") == "/srv/config"

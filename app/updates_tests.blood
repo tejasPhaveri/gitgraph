@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 const TEST_SEED: str = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
 
@@ -11,7 +11,7 @@ fn signed(raw: str) -> (str, str) fails { std.Malformed } {
 
 fn sample_manifest(version: str) -> str {
     let sha = "ab".repeat(32)
-    "{\"app\":\"DAL-gitgraph\",\"version\":\"$version\",\"files\":[{\"system\":\"macos-arm64\",\"name\":\"app.zip\",\"size\":7,\"sha256\":\"$sha\"}]}"
+    "{\"app\":\"gitgraph\",\"version\":\"$version\",\"files\":[{\"system\":\"macos-arm64\",\"name\":\"app.zip\",\"size\":7,\"sha256\":\"$sha\"}]}"
 }
 
 test "only a newer plain version counts as an update" {
@@ -32,7 +32,7 @@ test "an altered, unsigned or mislabelled manifest is refused" {
     assert (try read_manifest(raw, sig, "v9.0.1", Trust { key: key.clone() })).is_err()
     // The app trusts its own key, not whichever key signed the file.
     assert (try read_manifest(raw, sig, "v9.0.0")).is_err()
-    let other = raw.replace("DAL-gitgraph", "Other")
+    let other = raw.replace("gitgraph", "Other")
     assert (try read_manifest(other, signed(other)?.0, "v9.0.0", Trust { key: key.clone() })).is_err()
 }
 
@@ -51,7 +51,7 @@ test "an offer matches this computer and never goes back a version" {
 
 test "a download must match its size and checksum" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-update")?
+        let tmp = std.r#test.TempDir.with_prefix("gitgraph-update")?
         defer tmp.close_quiet()
         let file = std.path.join(slashes(tmp.path()), "package")
         std.sys.write_text(file, "hello\n")?
@@ -65,17 +65,17 @@ test "a download must match its size and checksum" {
 }
 
 test "only an installed Mac app replaces itself" {
-    assert mac_target("/Applications/DAL-gitgraph.app/Contents/MacOS/DAL-gitgraph").target == "/Applications/DAL-gitgraph.app"
-    for exe in ["/x/DAL-gitgraph Dev.app/Contents/MacOS/DAL-gitgraph", "/x/.build/dal_gitgraph",
-            "/private/var/folders/a/AppTranslocation/B/d/DAL-gitgraph.app/Contents/MacOS/DAL-gitgraph",
-            "/Volumes/DAL-gitgraph/DAL-gitgraph.app/Contents/MacOS/DAL-gitgraph"] {
+    assert mac_target("/Applications/gitgraph.app/Contents/MacOS/gitgraph").target == "/Applications/gitgraph.app"
+    for exe in ["/x/gitgraph Dev.app/Contents/MacOS/gitgraph", "/x/.build/gitgraph",
+            "/private/var/folders/a/AppTranslocation/B/d/gitgraph.app/Contents/MacOS/gitgraph",
+            "/Volumes/gitgraph/gitgraph.app/Contents/MacOS/gitgraph"] {
         let place = mac_target(exe)
         assert place.target.is_empty() && !place.reason.is_empty()
     }
 }
 
 test "the update button walks from offer to restart and recovers from failures" {
-    let s = State { updater: Updater { place: Place { target: "/Applications/DAL-gitgraph.app", folder: "/tmp/none" } } }
+    let s = State { updater: Updater { place: Place { target: "/Applications/gitgraph.app", folder: "/tmp/none" } } }
     // A quiet check that fails says nothing.
     tell(mut s, .CheckUpdate(false))
     assert s.updater.stage == Stage.Checking && s.updater.order.is_some() && !s.updater.has_news()
@@ -117,7 +117,7 @@ test "the update button walks from offer to restart and recovers from failures" 
 }
 
 test "only web addresses are opened as links" {
-    assert web_address("https://github.com/tejasPhaveri/DAL-gitgraph/pull/3")
+    assert web_address("https://github.com/tejasPhaveri/gitgraph/pull/3")
     for url in ["", "file:///etc/passwd", "javascript:alert(1)", "calc.exe", "https://a b", "https://a\n", "https://a\"&calc"] {
         assert !web_address(url)
     }

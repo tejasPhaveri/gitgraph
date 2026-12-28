@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 @derive(std.Json, Eq)
 struct Session {
@@ -38,7 +38,7 @@ fn restore_session(base: str) -> Session needs { std.sys.Fs } {
     if base.is_empty() { return Session {} }
     let file = session_file(base)
     if std.sys.Fs.exists(file) ?? true { return load_session(file) }
-    load_session(session_file(base, "Switchyard"))
+    load_session(session_file(base, "DAL-gitgraph"))
 }
 
 fn load_session(file: str) -> Session needs { std.sys.Fs } {

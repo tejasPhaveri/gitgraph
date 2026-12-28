@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 @derive(Copy, Eq)
 struct Ink { from: u64, to: u64, rgb: u32 }

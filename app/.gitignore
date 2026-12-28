@@ -6,5 +6,5 @@
 *.exp
 *.o
 *.obj
-/dal_gitgraph
-/DAL-gitgraph
+/gitgraph
+/gitgraph

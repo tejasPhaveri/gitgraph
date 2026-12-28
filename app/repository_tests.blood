@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 /// Save everything in the working tree, as another Git client would.
 fn commit_all(g: Git, p: str, message: str) needs { std.sys.Process } fails { Problem } {
@@ -78,7 +78,7 @@ test "a branch tip takes the right edge even when a column further left is free"
 
 test "empty, staged, dirty, merged, tagged, filtered, detached and linked repositories" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph")?
+        let tmp = std.r#test.TempDir.with_prefix("gitgraph")?
         defer tmp.close_quiet()
         let path = slashes(tmp.join("sample")?)
         let wt = slashes(tmp.join("second tree")?)

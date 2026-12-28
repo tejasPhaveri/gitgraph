@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 /// Project tabs, flat like an editor's. The open one runs into the page below.
 fn tabs(s: State, mut v: ui.View<Msg>) {

@@ -1,12 +1,12 @@
 [Desktop Entry]
 Type=Application
-Name=DAL-gitgraph
+Name=gitgraph
 Comment=Browse Git history, manage branches and open pull requests
-Exec=dal-gitgraph %f
-TryExec=dal-gitgraph
-Icon=dal-gitgraph
+Exec=gitgraph %f
+TryExec=gitgraph
+Icon=gitgraph
 Terminal=false
 Categories=Development;RevisionControl;
 Keywords=Git;Commit;Branch;Diff;
-StartupWMClass=DAL-gitgraph
+StartupWMClass=gitgraph
 StartupNotify=false

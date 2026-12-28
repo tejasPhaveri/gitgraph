@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 // Blood's Linux symbol map uses '?' for Search and a dot for unmapped names.
 // Draw the unlabeled actions with the same vector primitives as the graph.

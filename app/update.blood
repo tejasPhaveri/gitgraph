@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 fn mutate(mut s: State, move a: Action) {
     let p = s.projects[s.active]

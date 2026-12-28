@@ -1,8 +1,8 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 test "a late periodic refresh cannot swallow a click or overwrite a new selection" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-refresh")?
+        let tmp = std.r#test.TempDir.with_prefix("gitgraph-refresh")?
         defer tmp.close_quiet()
         let g = git_host()
         let root = slashes(tmp.path())
@@ -33,7 +33,7 @@ test "a late periodic refresh cannot swallow a click or overwrite a new selectio
 
 test "quick branch choices and typing during a command settle on the last request" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-scope")?
+        let tmp = std.r#test.TempDir.with_prefix("gitgraph-scope")?
         defer tmp.close_quiet()
         let g = git_host()
         let root = slashes(tmp.path())
@@ -60,7 +60,7 @@ test "quick branch choices and typing during a command settle on the last reques
 
 test "confirming with a moved branch fails and rebase succeeds after review" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-rebase")?
+        let tmp = std.r#test.TempDir.with_prefix("gitgraph-rebase")?
         defer tmp.close_quiet()
         let g = git_host()
         let root = slashes(tmp.path())

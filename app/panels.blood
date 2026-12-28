@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 fn panel_title(mut v: ui.View<Msg>, title: str, ink: u32 = TEXT) {
     v.row("header", ui.Box { align: .Center, pad: ui.Insets { left: 18.0, right: 10.0 }, h: .Fixed(42.0) }) { mut v =>

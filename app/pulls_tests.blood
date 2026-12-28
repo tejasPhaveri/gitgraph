@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 test "a branch shows its open pull request before a finished one and ignores forks" {
     let raw = "[{\"number\":4,\"state\":\"OPEN\",\"isDraft\":true,\"headRefName\":\"a\",\"baseRefName\":\"qa\",\"extra\":1},{\"number\":9,\"state\":\"MERGED\",\"headRefName\":\"a\"},{\"number\":3,\"state\":\"CLOSED\",\"headRefName\":\"b\"},{\"number\":7,\"state\":\"MERGED\",\"headRefName\":\"b\"},{\"number\":8,\"state\":\"OPEN\",\"headRefName\":\"c\",\"isCrossRepository\":true}]"
@@ -37,7 +37,7 @@ test "the file tree joins lone folders and keeps shared ones apart" {
 
 test "a pull request needs a hosted remote and a different destination" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-pull")?
+        let tmp = std.r#test.TempDir.with_prefix("gitgraph-pull")?
         defer tmp.close_quiet()
         let g = git_host()
         let root = slashes(tmp.path())

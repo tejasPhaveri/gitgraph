@@ -1,6 +1,6 @@
-namespace dal_gitgraph
+namespace gitgraph
 
-const RELEASES: str = "tejasPhaveri/DAL-gitgraph"
+const RELEASES: str = "tejasPhaveri/gitgraph"
 const MANIFEST: str = "update.json"
 const MAX_DOWNLOAD: u64 = 536870912
 
@@ -80,11 +80,11 @@ fn this_system() -> str {
 
 /// Decide from the path alone, so a development build never replaces itself.
 fn mac_target(exe: str) -> Place {
-    let app = exe.strip_suffix("/Contents/MacOS/DAL-gitgraph") ?? ""
+    let app = exe.strip_suffix("/Contents/MacOS/gitgraph") ?? ""
     if app.contains("/AppTranslocation/") || app.starts_with("/Volumes/") {
-        return Place { reason: "Move DAL-gitgraph to the Applications folder, then open it from there to get updates." }
+        return Place { reason: "Move gitgraph to the Applications folder, then open it from there to get updates." }
     }
-    if !app.ends_with("/DAL-gitgraph.app") { return Place { reason: "This is a development build, so it doesn't update itself." } }
+    if !app.ends_with("/gitgraph.app") { return Place { reason: "This is a development build, so it doesn't update itself." } }
     Place { target: app }
 }
 
@@ -92,7 +92,7 @@ fn mac_target(exe: str) -> Place {
 /// installed name updates, so a build in this repository stays as it is.
 fn terminal_target(exe: str) -> Place {
     if !(std.os.target() is .Linux) { return Place { reason: "The terminal app updates itself on Linux only." } }
-    if filename(exe) != "dal-gitgraph-tui" { return Place { reason: "Name this file dal-gitgraph-tui to get updates." } }
+    if filename(exe) != "gitgraph-tui" { return Place { reason: "Name this file gitgraph-tui to get updates." } }
     Place { target: exe.clone() }
 }
 
@@ -104,7 +104,7 @@ fn find_place(base: str) -> Place needs { std.sys.Process, std.sys.Fs } {
             let folder = std.path.parent(slashes(exe)) ?? ""
             if std.sys.Fs.exists(std.path.join(folder, "unins000.exe")) ?? false { Place { target: exe } }
             else { Place { reason: "This copy wasn't installed with the setup program, so it doesn't update itself." } }
-        } else if exe == "/usr/lib/dal-gitgraph/DAL-gitgraph" { Place { target: exe } }
+        } else if exe == "/usr/lib/gitgraph/gitgraph" { Place { target: exe } }
         else { Place { reason: "This copy wasn't installed from the Ubuntu package, so it doesn't update itself." } }
     if base.is_empty() { return Place { reason: if place.reason.is_empty() { "There is no folder to keep updates in." } else { place.reason.clone() } } }
     place.folder = std.path.join(std.path.join(base, APP_NAME), if TERMINAL { "updates-tui" } else { "updates" })
@@ -266,7 +266,7 @@ priv fn download(g: Git, offer: Offer, file: str) needs { std.sys.Process, std.s
     }
 }
 
-fn staged_app(p: Place) -> str { std.path.join(p.folder, "DAL-gitgraph.app") }
+fn staged_app(p: Place) -> str { std.path.join(p.folder, "gitgraph.app") }
 
 /// The version a build reports when it starts.
 fn reported_version(g: Git, exe: str) -> str needs { std.sys.Process } fails { Problem } {
@@ -284,12 +284,12 @@ priv fn rehearse(g: Git, o: Order, file: str) needs { std.sys.Process, std.sys.F
         catch { std.sys.IoError { .. } => fail Problem { message: "Could not write to ${o.place.folder}." } }
         let _ = run_tool(g, "/usr/bin/ditto", ["-x", "-k", file.clone(), o.place.folder.clone()])?
         let _ = run_tool(g, "/usr/bin/codesign", ["--verify", "--deep", "--strict", app.clone()])?
-        reported_version(g, "$app/Contents/MacOS/DAL-gitgraph")?
+        reported_version(g, "$app/Contents/MacOS/gitgraph")?
     } else if std.os.target() is .Windows { reported_version(g, file)? }
     else {
         let name = run_tool(g, "/usr/bin/dpkg-deb", ["--field", file.clone(), "Package"])?.trim()
         let version = run_tool(g, "/usr/bin/dpkg-deb", ["--field", file.clone(), "Version"])?.trim()
-        if name == "dal-gitgraph" { "$APP_NAME $version" } else { "" }
+        if name == "gitgraph" { "$APP_NAME $version" } else { "" }
     }
     if found != expected { fail Problem { message: "The update did not start correctly, so it was not installed." } }
 }
@@ -297,7 +297,7 @@ priv fn rehearse(g: Git, o: Order, file: str) needs { std.sys.Process, std.sys.F
 // The package manager needs root. Root copies the file first and checks that copy, so
 // nothing can swap the package between the check and the installation.
 const DEB_INSTALL: str = "set -e
-d=$$(mktemp -d /var/tmp/dal-gitgraph.XXXXXXXX)
+d=$$(mktemp -d /var/tmp/gitgraph.XXXXXXXX)
 trap 'rm -rf \"$$d\"' EXIT
 chmod 755 \"$$d\"
 cp -- \"$$1\" \"$$d/$$3\"
@@ -314,12 +314,12 @@ fn install_update(g: Git, o: Order) needs { std.sys.Process, std.sys.Fs } fails 
     else if std.os.target() is .Windows { install_exe(g, o, file)? }
     else {
         let root = run_tool(g, "/usr/bin/id", ["-u"])?.trim() == "0"
-        let args: Vec<str> = ["/bin/sh", "-c", DEB_INSTALL.clone(), "dal-gitgraph", file, o.offer.sha256.clone(), o.offer.name.clone()]
+        let args: Vec<str> = ["/bin/sh", "-c", DEB_INSTALL.clone(), "gitgraph", file, o.offer.sha256.clone(), o.offer.name.clone()]
         let _ = run_tool(g, if root { "/usr/bin/env" } else { "/usr/bin/pkexec" }, args, 900)?
     }
 }
 
-fn previous_app(target: str) -> str { std.path.join(std.path.parent(target) ?? "/", ".DAL-gitgraph-previous.app") }
+fn previous_app(target: str) -> str { std.path.join(std.path.parent(target) ?? "/", ".gitgraph-previous.app") }
 
 /// Copy the new app beside the old one, then exchange the two in a single step.
 priv fn install_app(g: Git, o: Order) needs { std.sys.Process, std.sys.Fs } fails { Problem } {
@@ -360,7 +360,7 @@ priv fn install_exe(g: Git, o: Order, file: str) needs { std.sys.Process, std.sy
         if std.sys.Fs.exists(old)? { std.sys.Fs.remove(old)? }
         let _ = std.sys.Fs.copy_file(file, fresh)?
         std.sys.Fs.rename(target, old)?
-    } catch { std.sys.IoError { .. } => fail Problem { message: "Windows did not allow the app to be replaced. Close other DAL-gitgraph windows and try again." } }
+    } catch { std.sys.IoError { .. } => fail Problem { message: "Windows did not allow the app to be replaced. Close other gitgraph windows and try again." } }
     std.sys.Fs.rename(fresh, target) catch {
         std.sys.IoError { .. } => {
             std.sys.Fs.rename(old, target) catch {
@@ -370,7 +370,7 @@ priv fn install_exe(g: Git, o: Order, file: str) needs { std.sys.Process, std.sy
         }
     }
     // Keep the version in Windows Settings right. The update is already in place if this fails.
-    let entry = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\DAL-gitgraph_is1"
+    let entry = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\gitgraph_is1"
     let _ = run_tool(g, "reg", ["add", entry, "/v", "DisplayVersion", "/d", o.offer.version.clone(), "/f"]) ?? ""
 }
 

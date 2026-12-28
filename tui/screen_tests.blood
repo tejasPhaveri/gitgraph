@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 fn make_repo(g: Git, p: str) needs { std.sys.Process } fails { Problem } {
     let _ = execute(g, p, ["init", "-b", "main"])?
@@ -26,7 +26,7 @@ fn write(mut app: tui.TestApp<Act>, mut x: Screen, g: Git, text: str) needs { st
 
 test "keys open a commit, its menu and a form, and the form changes the repository" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-tui")?
+        let tmp = std.r#test.TempDir.with_prefix("gitgraph-tui")?
         defer tmp.close_quiet()
         let g = git_host()
         let root = slashes(tmp.path())
@@ -68,7 +68,7 @@ test "keys open a commit, its menu and a form, and the form changes the reposito
 
 test "a dangerous action waits on Cancel" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-tui")?
+        let tmp = std.r#test.TempDir.with_prefix("gitgraph-tui")?
         defer tmp.close_quiet()
         let g = git_host()
         let root = slashes(tmp.path())
@@ -87,7 +87,7 @@ test "a dangerous action waits on Cancel" {
 
 test "search narrows the list while typing and Escape restores it" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-tui")?
+        let tmp = std.r#test.TempDir.with_prefix("gitgraph-tui")?
         defer tmp.close_quiet()
         let g = git_host()
         let root = slashes(tmp.path())
@@ -105,7 +105,7 @@ test "search narrows the list while typing and Escape restores it" {
 
 test "every size of terminal gets a whole screen" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-tui")?
+        let tmp = std.r#test.TempDir.with_prefix("gitgraph-tui")?
         defer tmp.close_quiet()
         let g = git_host()
         let root = slashes(tmp.path())
@@ -134,7 +134,7 @@ test "text from a repository cannot send commands to the terminal" {
 test "only an installed terminal app replaces itself" {
     if std.os.target() is .Linux {
         assert this_system().ends_with("-tui")
-        assert terminal_target("/home/a/.local/bin/dal-gitgraph-tui").target == "/home/a/.local/bin/dal-gitgraph-tui"
+        assert terminal_target("/home/a/.local/bin/gitgraph-tui").target == "/home/a/.local/bin/gitgraph-tui"
     }
     let place = terminal_target("/src/.build/tui-dev")
     assert place.target.is_empty() && !place.reason.is_empty()
@@ -153,7 +153,7 @@ fn mouse(mut app: tui.TestApp<Act>, mut x: Screen, g: Git, kind: u8, col: u64, r
 
 test "the mouse drags the details' lower edge and the history's scrollbar" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-tui")?
+        let tmp = std.r#test.TempDir.with_prefix("gitgraph-tui")?
         defer tmp.close_quiet()
         let g = git_host()
         let root = slashes(tmp.path())
@@ -218,7 +218,7 @@ test "only terminals known to draw the shapes get them" {
 
 test "the toolbar keeps its buttons apart at every width" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-tui")?
+        let tmp = std.r#test.TempDir.with_prefix("gitgraph-tui")?
         defer tmp.close_quiet()
         let g = git_host()
         let root = slashes(tmp.path())

@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 /// Relative XDG paths depend on the launching directory. Use the Linux
 /// default instead so a repo opened by path never becomes the config root.

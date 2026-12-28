@@ -1,4 +1,4 @@
-namespace dal_gitgraph
+namespace gitgraph
 
 fn chosen(mut x: Screen, i: u64) {
     if x.s.panel == Panel.None {

@@ -3,7 +3,7 @@ namespace dal_gitgraph
 /// What a click or a worker asks for. Everything the window app can do is a `Msg`.
 enum Act {
     Do(Msg), Wake, Second, Quit,
-    Row(u64), Load, Pane(Pane), Type(Field), Press(u64), Pick(u64), Label(bool), UnfoldBar(u64), Keys
+    Row(u64), Load, Pane(Pane), Type(Field), Press(u64), Pick(u64), Label(bool), UnfoldBar(u64), Turn(bool), Beat
 }
 
 /// The part of the history that the arrow keys move in.
@@ -13,6 +13,10 @@ enum Pane { Graph, Files, Facts }
 /// A branch or pull request on screen, for the mouse button that the toolkit leaves to us.
 @derive(Copy, Eq)
 struct Chip { x: u64, end: u64, row: u64, ref: u64 }
+
+/// What the mouse button is holding.
+@derive(Copy, Eq)
+enum Grab { None, List, Edge, Diff }
 
 struct Editor { field: Field, input: tui.TextInputState }
 
@@ -48,6 +52,14 @@ struct Screen {
     checked: u64 = 0
     remote: bool = false
     farewell: str = ""
+    skin: Skin = Skin {}
+    grab: Grab = .None
+    /// The card's height once someone has dragged its edge.
+    tall: Option<u64> = .None
+    /// Shown for selecting by hand, where the terminal doesn't take copies from programs.
+    clip: str = ""
+    deaf: bool = false
+    moving: bool = false
 }
 
 fn Screen.project(x: Screen) -> bool { !x.s.projects.is_empty() && x.s.projects[x.s.active].loaded }
@@ -68,7 +80,8 @@ fn Project.place(p: Project, oid: str) -> Option<u64> {
 
 /// Lines above the list, and the one for keys below it.
 fn Screen.head_lines(x: Screen) -> u64 {
-    if x.project() && !x.s.projects[x.s.active].repo.operation.is_empty() { 4 } else { 3 }
+    let bars: u64 = if x.skin.roomy { 5 } else { 3 }
+    if x.project() && !x.s.projects[x.s.active].repo.operation.is_empty() { bars + 1 } else { bars }
 }
 
 fn Screen.list_height(x: Screen) -> u64 {
@@ -90,10 +103,14 @@ fn Screen.plan(x: Screen) -> Plan {
     if p.detail.oid.is_empty() { return plan }
     plan.open = p.place(p.detail.oid)
     let room = std.num.max(6u64, x.list_height() * 11 / 20)
-    let need = std.num.max(facts(p, 60).len(), file_tree(p.detail.files).len()) + 1
+    let need = std.num.max(facts(p, 60).len(), file_tree(p.detail.files).len()) + 2
     plan.details = std.num.clamp(need, 6u64, room)
+    if x.tall is .Some(h) { plan.details = std.num.clamp(h, 5u64, std.num.max(5u64, less(x.list_height(), 1))) }
     plan
 }
+
+/// Lines inside the card's frame.
+fn Plan.body(l: Plan) -> u64 { less(l.details, 2) }
 
 fn Plan.total(l: Plan) -> u64 { l.count + l.details + if l.more { 1 } else { 0 } }
 
@@ -162,7 +179,7 @@ fn arrange(mut x: Screen) {
     if plan.details > 0 {
         let rows = file_tree(x.s.projects[i].detail.files)
         x.file = std.num.min(x.file, if rows.is_empty() { 0u64 } else { rows.len() - 1 })
-        let body = plan.details - 1
+        let body = plan.body()
         if x.pane == Pane.Files { x.files_top = follow_bar(x.file, x.files_top, body) }
         x.files_top = std.num.min(x.files_top, if rows.len() > body { rows.len() - body } else { 0u64 })
         let lines = facts(x.s.projects[i], x.facts_width()).len()

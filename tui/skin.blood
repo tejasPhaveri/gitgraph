@@ -1,0 +1,185 @@
+namespace dal_gitgraph
+
+// The parts every screen is built from. Terminals that draw rounded ends and icons
+// themselves get them. Everywhere else the same parts are plain blocks and letters.
+
+const TOOLS: u32 = 0x1f1f1f
+const CONTROL: u32 = 0x303030
+const RAISED_CONTROL: u32 = 0x424242
+const CARD: u32 = 0x1e1e1e
+const BARLIGHT: u32 = 0x2c3b4d
+const EDGE: u32 = 0x474747
+
+@derive(Copy, Eq)
+struct Skin { rich: bool = false, roomy: bool = false, beat: u64 = 0 }
+
+@derive(Copy, Eq)
+enum Icon { Branch, Tag, Cloud, Search, Fetch, Push, Plus, Folder, File, Gear, Person, Check, Warning, Pull, Copy, Commit, Columns, Project, Pencil, Keyboard }
+
+fn hue(rgb: u32) -> tui.Color { tui.Color.hex(rgb) }
+
+/// Repository text never reaches the terminal with control characters in it.
+fn safe(text: str) -> str {
+    let line = single_line(text)
+    if terminal.has_term_hazard(line) { terminal.sanitize(line) } else { line }
+}
+
+fn cells(n: u64) -> tui.Sizing { .Fixed(std.num.min(n, 60000u64).to_u16()) }
+
+fn fitted(text: str, width: u64) -> str { ui.tokens.fit(safe(text), width, .Right) }
+
+fn less(a: u64, b: u64) -> u64 { if a > b { a - b } else { 0 } }
+
+fn ink(mut v: tui.View<Act>, text: str, rgb: u32 = TEXT, bold: bool = false) {
+    v.text(text, .{ foreground: hue(rgb), bold })
+}
+
+fn gap(mut v: tui.View<Act>, n: u64) { v.spacer(cells(n), cells(1)) }
+
+fn push_right(mut v: tui.View<Act>) { v.spacer(.Fill, cells(1)) }
+
+/// Whether this terminal draws Powerline shapes and Nerd Font icons without a special font.
+fn draws_shapes(program: str, term: str) -> bool {
+    program == "t3code" || program == "ghostty" || program == "WezTerm" || program == "kitty" || term == "xterm-ghostty" || term == "xterm-kitty"
+}
+
+/// An icon with a space after it, or nothing where icons don't exist.
+fn Skin.icon(k: Skin, i: Icon) -> str {
+    if !k.rich {
+        return match i { .Tag => "◇ ", .Search => "/ ", .Fetch => "↓ ", .Push => "↑ ", .Plus => "+ ", .Warning => "! ", .Check => "✓ ", _ => "" }
+    }
+    match i {
+        .Branch => "\u{f418} "
+        .Tag => "\u{f02b} "
+        .Cloud => "\u{f0c2} "
+        .Search => "\u{f002} "
+        .Fetch => "\u{f019} "
+        .Push => "\u{f093} "
+        .Plus => "\u{f067} "
+        .Folder => "\u{f07c} "
+        .File => "\u{f15b} "
+        .Gear => "\u{f013} "
+        .Person => "\u{f007} "
+        .Check => "\u{f00c} "
+        .Warning => "\u{f071} "
+        .Pull => "\u{f407} "
+        .Copy => "\u{f0c5} "
+        .Commit => "\u{f417} "
+        .Columns => "\u{f0db} "
+        .Project => "\u{f07b} "
+        .Pencil => "\u{f040} "
+        .Keyboard => "\u{f11c} "
+    }
+}
+
+/// The colours of a control: its ink, its fill, and its fill under the pointer.
+@derive(Copy, Eq)
+struct Look { fg: u32 = SOFT, bg: u32 = CONTROL, hover: u32 = RAISED_CONTROL, behind: u32 = TOOLS, bold: bool = false }
+
+fn round_start(mut v: tui.View<Act>, k: Skin, bg: u32, behind: u32) {
+    if k.rich { v.text("\u{e0b6}", .{ foreground: hue(bg), background: hue(behind) }) } else { v.text(" ", .{ background: hue(bg) }) }
+}
+
+fn round_end(mut v: tui.View<Act>, k: Skin, bg: u32, behind: u32) {
+    if k.rich { v.text("\u{e0b4}", .{ foreground: hue(bg), background: hue(behind) }) } else { v.text(" ", .{ background: hue(bg) }) }
+}
+
+/// A rounded label. It is two cells wider than its text.
+fn pill(mut v: tui.View<Act>, k: Skin, text: str, fg: u32, bg: u32, behind: u32, bold: bool = false) {
+    round_start(mut v, k, bg, behind)
+    v.text(text, .{ foreground: hue(fg), background: hue(bg), bold })
+    round_end(mut v, k, bg, behind)
+}
+
+/// The same shape as something to click. `key` tells it apart from its neighbours.
+fn button(mut v: tui.View<Act>, k: Skin, key: str, text: str, move act: Act, look: Look = Look {}) {
+    v.row_keyed(key, tui.Box { height: cells(1) }) { mut v =>
+        v.on_click(move act)
+        let bg = if v.scope_hovered() { look.hover } else { look.bg }
+        pill(mut v, k, text, look.fg, bg, look.behind, look.bold)
+    }
+}
+
+/// A key as it looks on a keyboard, then what it does.
+fn key_hint(mut v: tui.View<Act>, key: str, meaning: str) {
+    v.text(" $key ", .{ foreground: hue(TEXT), background: hue(0x333333) })
+    ink(mut v, " $meaning  ", MUTED)
+}
+
+fn hint_width(key: str, meaning: str) -> u64 { std.text.str_width(key) + std.text.str_width(meaning) + 5 }
+
+/// As many whole hints as fit.
+fn hints(mut v: tui.View<Act>, list: Vec<(str, str)>, room: u64) {
+    let left = room
+    for (key, meaning) in list {
+        let w = hint_width(key, meaning)
+        if w > left { return }
+        key_hint(mut v, key, meaning)
+        left -= w
+    }
+}
+
+const FACES: [u32; 8] = [0x2f5d8a, 0x7a4a86, 0x3d7355, 0x8a5a2b, 0x8a3f4f, 0x3a7078, 0x5a5796, 0x6d6a35]
+
+/// Two letters for a person: "Mira Chen" is MC, "TejasPhaveri" is TP and "mira" is MI.
+fn initials(name: str) -> str {
+    let clean = safe(name).trim()
+    let heads = ""
+    let n: u64 = 0
+    let word = true
+    let small = false
+    for c in clean.chars() {
+        let big = c >= 'A' && c <= 'Z'
+        if c == ' ' || c == '-' || c == '.' || c == '_' { word = true; small = false; continue }
+        if word || (big && small) { std.text.push_char(mut heads, c); n += 1 }
+        word = false
+        small = !big
+        if n == 2 { break }
+    }
+    if n < 2 && clean.is_ascii() && clean.len() >= 2 { heads = clean[0..2].clone() }
+    let up = std.text.upper(heads)
+    let w = std.text.str_width(up)
+    if w >= 2 { ui.tokens.fit(up, 2, .Right) } else { "$up${" ".repeat(2 - w)}" }
+}
+
+fn face_color(name: str) -> u32 {
+    let sum: u64 = 7
+    for i in 0..name.len() { sum = (sum * 31 + name.byte(i).to_u64()) % 1000003 }
+    FACES[sum % FACES.len()]
+}
+
+fn avatar(mut v: tui.View<Act>, k: Skin, name: str, behind: u32) {
+    pill(mut v, k, initials(name), 0xf4f4f4, face_color(name), behind)
+}
+
+/// Where the handle of a scrollbar starts, and how long it is. Zero when everything fits.
+fn thumb(total: u64, height: u64, top: u64) -> (u64, u64) {
+    if total <= height || height == 0 { return (0, 0) }
+    let size = std.num.clamp(height * height / total, 1u64, height)
+    let run = height - size
+    (std.num.min(run, (top * run + (total - height) / 2) / (total - height)), size)
+}
+
+/// The first line to show when the handle's middle is dragged to `at`.
+fn dragged(total: u64, height: u64, at: u64) -> u64 {
+    let (_, size) = thumb(total, height, 0)
+    if size == 0 || size >= height { return 0 }
+    let run = height - size
+    let from = std.num.min(run, less(at, size / 2))
+    (from * (total - height) + run / 2) / run
+}
+
+fn bar_cell(mut v: tui.View<Act>, bar: (u64, u64), y: u64, held: bool) {
+    let on = y >= bar.0 && y < bar.0 + bar.1
+    v.text(if on { "▐" } else { " " }, .{ foreground: hue(if held { ACCENT } else { 0x4d4d4d }) })
+}
+
+/// An on-off switch, four cells wide.
+fn switch(mut v: tui.View<Act>, k: Skin, on: bool, behind: u32) {
+    if !k.rich { ink(mut v, if on { " ☑  " } else { " ☐  " }, if on { ACCENT } else { MUTED }); return }
+    pill(mut v, k, if on { " ●" } else { "● " }, if on { 0xffffff } else { 0xb0b0b0 }, if on { BUTTON } else { 0x484848 }, behind)
+}
+
+fn spinner(beat: u64) -> str {
+    ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"][beat % 10].clone()
+}

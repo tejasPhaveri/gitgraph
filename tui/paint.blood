@@ -1,144 +1,202 @@
 namespace dal_gitgraph
 
-const BARLIGHT: u32 = 0x2c3b4d
-
-fn hue(rgb: u32) -> tui.Color { tui.Color.hex(rgb) }
-
-/// Repository text never reaches the terminal with control characters in it.
-fn safe(text: str) -> str {
-    let line = single_line(text)
-    if terminal.has_term_hazard(line) { terminal.sanitize(line) } else { line }
-}
-
-fn cells(n: u64) -> tui.Sizing { .Fixed(std.num.min(n, 60000u64).to_u16()) }
-
-fn fitted(text: str, width: u64) -> str { ui.tokens.fit(safe(text), width, .Right) }
-
-fn ink(mut v: tui.View<Act>, text: str, rgb: u32 = TEXT, bold: bool = false) {
-    v.text(text, .{ foreground: hue(rgb), bold })
-}
-
-fn gap(mut v: tui.View<Act>, n: u64) { v.spacer(cells(n), cells(1)) }
-
-fn push_right(mut v: tui.View<Act>) { v.spacer(.Fill, cells(1)) }
-
-/// A word or two that can be clicked.
-fn press(mut v: tui.View<Act>, text: str, move act: Act, rgb: u32 = SOFT, bg: u32 = 0x262626, bold: bool = false) {
-    v.row(tui.Box { height: cells(1), background: hue(bg), hover_background: hue(0x3a3a3a) }) { mut v =>
-        v.on_click(move act)
-        v.text(" $text ", .{ foreground: hue(rgb), bold })
-    }
-}
-
 /// Column widths in characters. A hidden or squeezed-out one is zero.
 @derive(Copy, Eq)
 struct Cols { graph: u64 = 0, subject: u64 = 0, date: u64 = 0, author: u64 = 0, id: u64 = 0 }
 
+/// The last column on screen belongs to the scrollbar.
 fn Screen.cols(x: Screen) -> Cols {
-    let w = x.width
+    let w = less(x.width, 1)
     let l = x.s.layout
     let lanes = x.s.projects[x.s.active].repo.lanes
     let c = Cols {
         graph: if l.hide_graph { 0 } else { std.num.clamp(lanes * 2 + 2, 8u64, std.num.max(8u64, w * 2 / 5)) }
-        date: if l.hide_date || w < 76 { 0 } else { 18 }
-        author: if l.hide_author || w < 60 { 0 } else { std.num.clamp(w / 8, 11u64, 20u64) }
-        id: if l.hide_commit || w < 104 { 0 } else { 9 }
+        date: if l.hide_date || w < 76 { 0 } else { 19 }
+        author: if l.hide_author || w < 60 { 0 } else if w < 118 { 14 } else { std.num.clamp(w / 7, 18u64, 26u64) }
+        id: if l.hide_commit || w < 104 { 0 } else { 10 }
     }
-    let used = c.graph + c.date + c.author + c.id
-    c.subject = if w > used { w - used } else { 0 }
+    c.subject = less(w, c.graph + c.date + c.author + c.id)
     c
 }
 
-fn Screen.facts_width(x: Screen) -> u64 {
-    let c = x.cols()
-    let rest = x.width - std.num.min(x.width, c.graph + 1)
-    if rest > 8 { rest / 2 - 2 } else { 6 }
+/// The details card has a left and a right half inside its frame.
+fn Screen.card(x: Screen) -> (u64, u64) {
+    let inside = std.num.max(8u64, less(x.width, x.cols().graph + 4))
+    (inside / 2, inside - inside / 2)
 }
 
-fn rails(mut v: tui.View<Act>, list: Vec<Rail>, width: u64) {
+fn Screen.facts_width(x: Screen) -> u64 { std.num.max(4u64, less(x.card().0, 2)) }
+
+fn rails(mut v: tui.View<Act>, list: Vec<Rail>, width: u64, here: bool = false) {
     if width == 0 { return }
     v.rich(.{ width: cells(width), height: cells(1) }) { mut v =>
-        v.span(" ")
+        v.span(if here { "▎" } else { " " }, .{ foreground: hue(ACCENT) })
         for i in 0..std.num.min(list.len(), width - 2) { v.span(list[i].glyph(), .{ foreground: hue(list[i].rgb) }) }
     }
 }
 
+fn tab_name(s: State, i: u64, k: Skin) -> str {
+    " ${k.icon(.Project)}${fitted(filename(s.projects[i].repo.root), 24)} "
+}
+
+/// Half a line of one colour above another. It gives a one-line bar some air.
+fn half_line(mut v: tui.View<Act>, above: u32, below: u32, width: u64) {
+    v.text("▀".repeat(width), .{ width: .Fill, foreground: hue(above), background: hue(below) })
+}
+
 fn tab_line(x: Screen, mut v: tui.View<Act>) {
     let s = x.s
+    let k = x.skin
     v.row(tui.Box { width: .Fill, height: cells(1), background: hue(BAR), clip: true }) { mut v =>
-        press(mut v, "≡", .Do(.Show(.Projects)), ACCENT, BAR, true)
+        button(mut v, k, "mark", if k.rich { "\u{f418}" } else { "≡" }, .Do(.Show(.Projects)), Look { fg: ACCENT, bg: BAR, hover: CONTROL, behind: BAR, bold: true })
         for i in 0..s.projects.len() {
             let on = i == s.active
-            press(mut v, fitted(filename(s.projects[i].repo.root), 24), .Do(.Activate(i)), if on { TEXT } else { MUTED }, if on { BG } else { BAR }, on)
+            let bg = if on { TOOLS } else { BAR }
+            v.row_keyed("tab$i", tui.Box { height: cells(1) }) { mut v =>
+                v.on_click(.Do(.Activate(i)))
+                let fill = if !on && v.scope_hovered() { 0x262626 } else { bg }
+                round_start(mut v, k, fill, BAR)
+                v.text(tab_name(s, i, k), .{ foreground: hue(if on { TEXT } else { MUTED }), background: hue(fill), bold: on })
+                if on {
+                    v.row_keyed("close", tui.Box { height: cells(1) }) { mut v =>
+                        v.on_click(.Do(.CloseCurrent))
+                        v.text("×", .{ foreground: hue(if v.scope_hovered() { TEXT } else { MUTED }), background: hue(fill) })
+                    }
+                }
+                round_end(mut v, k, fill, BAR)
+            }
         }
+        button(mut v, k, "add", "+", .Do(.Show(.Projects)), Look { fg: MUTED, bg: BAR, hover: CONTROL, behind: BAR })
         push_right(mut v)
         let u = s.updater
-        if u.action() is .Some(title) { press(mut v, title, .Do(.NextUpdateStep), 0xffffff, BUTTON) }
-        else if u.has_news() { ink(mut v, if u.stage == Stage.Installing { "Installing update… " } else { "Downloading ${u.percent()}% " }, MUTED) }
+        if u.action() is .Some(title) { button(mut v, k, "update", title, .Do(.NextUpdateStep), Look { fg: 0xffffff, bg: BUTTON, hover: 0x1a8ce0, behind: BAR, bold: true }) }
+        else if u.has_news() { ink(mut v, "${spinner(k.beat)} ${if u.stage == Stage.Installing { "Installing update…" } else { "Downloading ${u.percent()}%" }} ", MUTED) }
     }
 }
 
+/// Under the tabs. The open tab runs on into the toolbar.
+fn tab_edge(x: Screen, mut v: tui.View<Act>) {
+    let start: u64 = 3
+    let size: u64 = 0
+    for i in 0..x.s.projects.len() {
+        let w = std.text.str_width(tab_name(x.s, i, x.skin)) + 2
+        if i == x.s.active { size = w + 1; break }
+        start += w
+    }
+    if start + size > x.width { half_line(mut v, BAR, TOOLS, x.width); return }
+    v.rich(.{ width: .Fill, height: cells(1), background: hue(TOOLS) }) { mut v =>
+        v.span("▀".repeat(start), .{ foreground: hue(BAR), background: hue(TOOLS) })
+        v.span(" ".repeat(size), .{ background: hue(TOOLS) })
+        v.span("▀".repeat(x.width - start - size), .{ foreground: hue(BAR), background: hue(TOOLS) })
+    }
+}
+
+/// The toolbar's contents for this width. Everything in it keeps a cell of space around it.
+struct Tools { refs: str, authors: str, wide: bool, spare: u64, push: bool, fetch: bool, branch: bool }
+
+fn tools(x: Screen) -> Tools {
+    let p = x.s.projects[x.s.active]
+    let k = x.skin
+    let longest: u64 = if x.width >= 120 { 24 } else { 10 }
+    let refs = fitted(summary(p.scope.refs), longest)
+    let authors = fitted(summary(p.scope.authors), longest)
+    let t = Tools {
+        refs: "${k.icon(.Branch)}Branches: $refs ▾", authors: "${k.icon(.Person)}Authors: $authors ▾", wide: true, spare: 0,
+        push: p.repo.ahead > 0 && !p.repo.branch.is_empty() && !p.repo.remotes.is_empty(), fetch: !p.repo.remotes.is_empty(), branch: true,
+    }
+    let push = std.text.str_width("${p.repo.ahead}") + 10
+    // Caps, gaps, the switch, a short search box, settings and help.
+    let fixed: u64 = if k.rich { 40 } else { 47 }
+    let whole = std.text.str_width(t.refs) + std.text.str_width(t.authors) + fixed + 16 + 11 + if t.fetch { 10 } else { 0 } + if t.push { push } else { 0 }
+    if x.width >= whole { t.spare = std.num.min(24u64, x.width - whole); return t }
+    t.wide = false
+    t.refs = "${k.icon(.Branch)}${if p.scope.refs.is_empty() { "Branches" } else { refs }} ▾"
+    t.authors = "${k.icon(.Person)}${if p.scope.authors.is_empty() { "Authors" } else { authors }} ▾"
+    let room = less(x.width, std.text.str_width(t.refs) + std.text.str_width(t.authors) + fixed)
+    if t.push { if room >= push { room -= push } else { t.push = false } }
+    if t.fetch { if room >= 10 { room -= 10 } else { t.fetch = false } }
+    t.branch = room >= 11
+    t
+}
+
+fn Screen.menu_row(x: Screen) -> f32 { if x.skin.roomy { 3.0 } else { 2.0 } }
+
 fn tool_line(x: Screen, mut v: tui.View<Act>) {
-    let s = x.s
-    let p = s.projects[s.active]
-    let wide = x.width >= 100
-    v.row(tui.Box { width: .Fill, height: cells(1), clip: true, gap: 1 }) { mut v =>
+    let p = x.s.projects[x.s.active]
+    let k = x.skin
+    let y = x.menu_row()
+    let t = tools(x)
+    v.row(tui.Box { width: .Fill, height: cells(1), background: hue(TOOLS), clip: true, gap: 1 }) { mut v =>
         gap(mut v, 0)
         if !(p.finding && x.width < 120) {
-            if wide { ink(mut v, "Branches:", TEXT, true) }
-            press(mut v, "${fitted(summary(p.scope.refs), 24)} ▾", .Do(.Drop(.Branches, Spot { x: if wide { 11.0 } else { 1.0 }, y: 2.0 })))
-            if wide { ink(mut v, "Authors:", TEXT, true) }
-            let left = std.text.str_width(fitted(summary(p.scope.refs), 24)) + if wide { 27 } else { 7 }
-            press(mut v, "${fitted(if !wide && p.scope.authors.is_empty() { "All authors" } else { summary(p.scope.authors) }, 20)} ▾", .Do(.Drop(.Authors, Spot { x: left.to_f32(), y: 2.0 })))
-            if x.width >= 52 { press(mut v, "${if p.scope.hide_remotes { "☐" } else { "☑" }} ${if wide { "Show Remote Branches" } else { "Remote" }}", .Do(.ToggleRemotes), TEXT, BG) }
+            let on = Look { fg: 0xffffff, bg: 0x264f78, hover: 0x2f6296 }
+            button(mut v, k, "refs", t.refs, .Do(.Drop(.Branches, Spot { x: 1.0, y })), if p.scope.refs.is_empty() { Look {} } else { on })
+            button(mut v, k, "authors", t.authors, .Do(.Drop(.Authors, Spot { x: (std.text.str_width(t.refs) + 4).to_f32(), y })), if p.scope.authors.is_empty() { Look {} } else { on })
+            if x.width >= 68 {
+                v.row_keyed("remotes", tui.Box { height: cells(1) }) { mut v =>
+                    v.on_click(.Do(.ToggleRemotes))
+                    let shown = !p.scope.hide_remotes
+                    switch(mut v, k, shown, TOOLS)
+                    gap(mut v, 1)
+                    ink(mut v, if t.wide { "Remote branches" } else { "Remotes" }, if v.scope_hovered() { TEXT } else { SOFT })
+                }
+            }
         }
         push_right(mut v)
         if p.finding {
             if p.searching() && p.found_for == p.search.trim() {
                 let n = p.found.len()
-                ink(mut v, if n == 0 { "No results" } else if n >= FOUND_LIMIT { "First $n" } else { "$n found" }, MUTED)
+                ink(mut v, if n == 0 { "No results" } else if n >= FOUND_LIMIT { "First $n" } else { "$n found" }, if n == 0 { GOLD } else { MUTED })
             }
-            let w = std.num.min(44u64, x.width / 2)
-            if x.query_open { field(x, .Search, "Message, author, date or commit hash", w, 1, mut v) }
-            else { press(mut v, "/ ${fitted(p.search, w - 4)}", .Do(.FocusSearch), TEXT) }
-            press(mut v, "×", .Do(.ClearSearch), MUTED, BG)
-        } else { press(mut v, if x.width >= 44 { "/ Search" } else { "/" }, .Do(.FocusSearch), SOFT, BG) }
-        if wide && !p.finding {
-            press(mut v, "+ Branch", .Do(.Start(.Create, "HEAD")), SOFT, BG)
-            if !p.repo.remotes.is_empty() { press(mut v, "↓ Fetch", .Do(.Run(.Fetch)), SOFT, BG) }
+            field(x, .Search, "Message, author, date or commit hash", std.num.min(48u64, x.width / 2), 1, TOOLS, mut v)
+            button(mut v, k, "clear", "×", .Do(.ClearSearch), Look { fg: SOFT, bg: TOOLS })
+        } else {
+            // The search box takes what the buttons leave, up to a point.
+            let label = if t.wide { "${k.icon(.Search)}Search commits${" ".repeat(t.spare)}" } else if x.width >= 50 { "${k.icon(.Search)}Search" } else { k.icon(.Search).trim() }
+            button(mut v, k, "search", label, .Do(.FocusSearch), Look { fg: MUTED, bg: 0x2a2a2a })
         }
-        press(mut v, "?", .Do(.Show(.Help)), SOFT, BG)
+        if !p.finding {
+            if t.fetch { button(mut v, k, "fetch", "${k.icon(.Fetch)}Fetch", .Do(.Run(.Fetch))) }
+            if t.push { button(mut v, k, "push", "${k.icon(.Push)}Push ${p.repo.ahead}", .Do(.Start(.Push, "")), Look { fg: 0xffffff, bg: BUTTON, hover: 0x1a8ce0 }) }
+            if t.branch { button(mut v, k, "branch", "${k.icon(.Plus)}Branch", .Do(.Start(.Create, "HEAD"))) }
+        }
+        if x.width >= 70 { button(mut v, k, "gear", if k.rich { "\u{f013}" } else { "Settings" }, .Do(.Show(.Settings)), Look { bg: TOOLS }) }
+        button(mut v, k, "help", "?", .Do(.Show(.Help)), Look { bg: TOOLS })
     }
 }
 
-fn operation_line(r: Snapshot, mut v: tui.View<Act>) {
-    v.row(tui.Box { width: .Fill, height: cells(1), background: hue(0x332b1c), gap: 1 }) { mut v =>
-        ink(mut v, " ! ${r.operation} in progress", GOLD, true)
+fn operation_line(r: Snapshot, k: Skin, mut v: tui.View<Act>) {
+    let bg: u32 = 0x3a2f1a
+    v.row(tui.Box { width: .Fill, height: cells(1), background: hue(bg), gap: 1 }) { mut v =>
+        ink(mut v, " ${k.icon(.Warning)}${r.operation} in progress", GOLD, true)
         push_right(mut v)
-        press(mut v, "Abort…", .Do(.Start(.AbortOp, r.operation.clone())), TEXT, 0x4a3f2a)
-        press(mut v, "Continue…", .Do(.Start(.ContinueOp, r.operation.clone())), TEXT, 0x4a3f2a)
+        let look = Look { fg: TEXT, bg: 0x574726, hover: 0x6f5b32, behind: bg }
+        button(mut v, k, "abort", "Abort…", .Do(.Start(.AbortOp, r.operation.clone())), look)
+        button(mut v, k, "continue", "Continue…", .Do(.Start(.ContinueOp, r.operation.clone())), look)
+        gap(mut v, 0)
     }
 }
 
-fn column_line(c: Cols, mut v: tui.View<Act>) {
-    v.row(tui.Box { width: .Fill, height: cells(1), background: hue(BAR) }) { mut v =>
-        v.on_click(.Do(.Drop(.ColumnMenu, Spot { x: 2.0, y: 3.0 })))
+fn column_line(x: Screen, c: Cols, mut v: tui.View<Act>) {
+    v.row(tui.Box { width: .Fill, height: cells(1), background: hue(BG), hover_background: hue(TOOLS) }) { mut v =>
+        v.on_click(.Do(.Drop(.ColumnMenu, Spot { x: 2.0, y: x.head_lines().to_f32() })))
         for (title, w) in [("Graph", c.graph), ("Description", c.subject), ("Date", c.date), ("Author", c.author), ("Commit", c.id)] {
-            if w > 0 { v.text(if title == "Graph" { " $title" } else { title.clone() }, .{ width: cells(w), foreground: hue(TEXT), bold: true }) }
+            if w > 0 { v.text(if title == "Graph" { " $title" } else { title.clone() }, .{ width: cells(w), foreground: hue(MUTED), bold: true }) }
         }
     }
 }
 
 /// Names lead the subject and share at most half the column. A count stands in for the rest.
-priv fn labels(p: Project, c: Commit, col: Cols, row: u64, mut v: tui.View<Act>) {
+priv fn labels(x: Screen, p: Project, c: Commit, col: Cols, row: u64, behind: u32, mut v: tui.View<Act>) {
     let r = p.repo
+    let k = x.skin
     let room = col.subject / 2
     let lane = lane_ink(c.color)
     let used: u64 = 0
     let shown: u64 = 0
     let last: u64 = 0
     if c.oid == r.oid && r.branch.is_empty() {
-        v.text(" HEAD ", .{ foreground: hue(BG), background: hue(lane), bold: true })
+        pill(mut v, k, "HEAD", BG, lane, behind, true)
         gap(mut v, 1)
         used += 7
     }
@@ -148,8 +206,11 @@ priv fn labels(p: Project, c: Commit, col: Cols, row: u64, mut v: tui.View<Act>)
         // A local branch and its remote often share a commit. Mention their pull request once.
         let pull: Option<Pull> = if ref.kind == RefKind.Tag { .None } else { pull_for(p.pulls, r.head_name(ref)) }
         if pull is .Some(found) { if found.number == last { pull = .None } else { last = found.number } }
-        let badge = if pull is .Some(found) { " #${found.number} " } else { "" }
-        let extra = 5 + badge.len()
+        let badge = if pull is .Some(found) { "#${found.number} " } else { "" }
+        let icon = match ref.kind { .Tag => k.icon(.Tag), .Remote => k.icon(.Cloud), _ => k.icon(.Branch) }
+        if icon.is_empty() { icon = " " }
+        // Its icon on the lane's colour, the name, the ends and a space after it.
+        let extra = std.text.str_width(icon) + 4 + badge.len()
         let name = safe(ref.name)
         let size = std.text.str_width(name)
         if used + extra + size > room {
@@ -158,46 +219,52 @@ priv fn labels(p: Project, c: Commit, col: Cols, row: u64, mut v: tui.View<Act>)
             name = ui.tokens.fit(name, room - used - extra, .Right)
             size = std.text.str_width(name)
         }
-        v.row(tui.Box { height: cells(1), background: hue(0x2e2e2e), hover_background: hue(0x444444) }) { mut v =>
+        v.row_keyed("ref$i", tui.Box { height: cells(1) }) { mut v =>
             v.on_click(.Do(.BranchMenu(i, Spot { x: (col.graph + used).to_f32(), y: (row + 1).to_f32() })))
-            v.text(if ref.kind == RefKind.Tag { "◇" } else { " " }, .{ foreground: hue(BG), background: hue(lane) })
-            v.text(" $name ", .{ foreground: hue(TEXT), bold: current, underline: current })
-        }
-        if pull is .Some(found) {
-            v.text(badge, .{ foreground: hue(found.ink()), background: hue(0x2e2e2e), bold: true })
-            v.on_click(.Do(.OpenUrl(found.url.clone())))
+            let bg = if v.scope_hovered() { 0x4a4a4a } else if current { 0x3a3a3a } else { 0x2e2e2e }
+            round_start(mut v, k, lane, behind)
+            v.text(icon, .{ foreground: hue(0xffffff), background: hue(lane), bold: true })
+            v.text(" $name", .{ foreground: hue(if current { 0xffffff } else { TEXT }), background: hue(bg), bold: current })
+            if pull is .Some(found) {
+                v.text(" $badge".trim_end(), .{ foreground: hue(found.ink()), background: hue(bg), bold: true })
+                v.on_click(.Do(.OpenUrl(found.url.clone())))
+            }
+            round_end(mut v, k, bg, behind)
         }
         gap(mut v, 1)
-        used += size + extra - 1
+        used += size + extra
         shown += 1
     }
-    if shown < c.labels.len() {
-        ink(mut v, "+${c.labels.len() - shown} ", MUTED)
-    }
+    if shown < c.labels.len() { ink(mut v, "+${c.labels.len() - shown} ", MUTED) }
 }
 
-priv fn commit_line(x: Screen, p: Project, log: Vec<Commit>, i: u64, col: Cols, row: u64, mut v: tui.View<Act>) {
+priv fn commit_line(x: Screen, p: Project, log: Vec<Commit>, i: u64, col: Cols, y: u64, mut v: tui.View<Act>) {
     let c = log[i]
     let plain = p.searching() || !p.scope.authors.is_empty()
     let open = c.oid == p.detail.oid || c.oid == p.compare
     let here = c.oid == x.cursor
-    let bg = if here { BARLIGHT } else if open { ACTIVE } else { BG }
     let ink = if c.parents.len() > 1 { MUTED } else { TEXT }
-    v.row(tui.Box { width: .Fill, height: cells(1), background: hue(bg), hover_background: hue(if here { BARLIGHT } else { HOVER }) }) { mut v =>
+    v.row_keyed("row", tui.Box { width: .Fill, height: cells(1) }) { mut v =>
         v.on_click(.Row(i))
-        if col.graph > 0 {
-            // Search results and one author's commits leave gaps, so they show no lines.
-            if plain { rails(mut v, [Rail { mark: if c.oid == p.repo.oid { .Head } else { .Node }, rgb: lane_ink(c.color) }], col.graph) }
-            else { rails(mut v, rail_row(log, i, p.repo.lanes, p.repo.oid), col.graph) }
+        let bg = if here { BARLIGHT } else if open { ACTIVE } else if v.scope_hovered() { HOVER } else { BG }
+        v.row(tui.Box { width: .Fill, height: cells(1), background: hue(bg) }) { mut v =>
+            if col.graph > 0 {
+                // Search results and one author's commits leave gaps, so they show no lines.
+                if plain { rails(mut v, [Rail { mark: if c.oid == p.repo.oid { .Head } else { .Node }, rgb: lane_ink(c.color) }], col.graph, here) }
+                else { rails(mut v, rail_row(log, i, p.repo.lanes, p.repo.oid), col.graph, here) }
+            }
+            v.row(tui.Box { width: cells(col.subject), height: cells(1), clip: true, padding: .{ right: 1 } }) { mut v =>
+                labels(x, p, c, col, x.head_lines() + y, bg, mut v)
+                let subject = if c.subject.is_empty() { "(No subject)" } else { safe(c.subject) }
+                v.text(subject, .{ width: .Fill, foreground: hue(ink), bold: c.oid == p.repo.oid })
+            }
+            if col.date > 0 { v.text(c.date, .{ width: cells(col.date), foreground: hue(if here { SOFT } else { MUTED }) }) }
+            if col.author >= 18 {
+                avatar(mut v, x.skin, c.author, bg)
+                v.text(" ${fitted(c.author, col.author - 6)}", .{ width: cells(col.author - 4), foreground: hue(if here { TEXT } else { SOFT }) })
+            } else if col.author > 0 { v.text(fitted(c.author, col.author - 1), .{ width: cells(col.author), foreground: hue(SOFT) }) }
+            if col.id > 0 { v.text(short_id(c.oid), .{ width: cells(col.id), foreground: hue(if here { SOFT } else { MUTED }) }) }
         }
-        v.row(tui.Box { width: cells(col.subject), height: cells(1), clip: true, padding: .{ right: 1 } }) { mut v =>
-            labels(p, c, col, row, mut v)
-            let subject = if c.subject.is_empty() { "(No subject)" } else { safe(c.subject) }
-            v.text(subject, .{ width: .Fill, foreground: hue(ink), bold: c.oid == p.repo.oid })
-        }
-        if col.date > 0 { v.text(c.date, .{ width: cells(col.date), foreground: hue(ink) }) }
-        if col.author > 0 { v.text(fitted(c.author, col.author - 1), .{ width: cells(col.author), foreground: hue(ink) }) }
-        if col.id > 0 { v.text(short_id(c.oid), .{ width: cells(col.id), foreground: hue(ink) }) }
     }
 }
 
@@ -214,8 +281,8 @@ fn facts(p: Project, width: u64) -> Vec<Fact> {
         let parts = [Part { text: if d.parents.len() == 1 { oid.clone() } else { "${short_id(oid)} " }, rgb: LINK, msg: .Some(.Select(oid.clone())) } for oid in d.parents]
         list.push(Fact { title: "Parents", parts })
     }
-    list.push(Fact { title: "Author", parts: [Part { text: "${d.author} <${d.author_email}>" }] })
-    list.push(Fact { title: "Committer", parts: [Part { text: "${d.committer} <${d.committer_email}>" }] })
+    list.push(Fact { title: "Author", parts: [Part { text: "${d.author} " }, Part { text: "<${d.author_email}>", rgb: MUTED }] })
+    list.push(Fact { title: "Committer", parts: [Part { text: "${d.committer} " }, Part { text: "<${d.committer_email}>", rgb: MUTED }] })
     list.push(Fact { title: "Date", parts: [Part { text: d.date.clone() }] })
     list.push(Fact {})
     for line in (if d.body.is_empty() { "(No message)" } else { d.body.clone() }).lines() {
@@ -225,66 +292,102 @@ fn facts(p: Project, width: u64) -> Vec<Fact> {
     list
 }
 
+priv fn card_top(x: Screen, p: Project, mut v: tui.View<Act>) {
+    let (left, right) = x.card()
+    let k = x.skin
+    let one = " ${k.icon(.Commit)}Commit "
+    let two = " ${k.icon(.File)}Files ${p.detail.files.len()} "
+    ink(mut v, "╭─", EDGE)
+    v.row(tui.Box { height: cells(1) }) { mut v =>
+        v.on_click(.Pane(.Facts))
+        ink(mut v, one, if x.pane == Pane.Facts { ACCENT } else { SOFT }, true)
+    }
+    ink(mut v, "${"─".repeat(less(left, std.text.str_width(one) + 1))}┬─", EDGE)
+    v.row(tui.Box { height: cells(1) }) { mut v =>
+        v.on_click(.Pane(.Files))
+        ink(mut v, two, if x.pane == Pane.Files { ACCENT } else { SOFT }, true)
+    }
+    ink(mut v, "─".repeat(less(right, std.text.str_width(two) + 5)), EDGE)
+    v.row_keyed("shut", tui.Box { height: cells(1) }) { mut v =>
+        v.on_click(.Do(.ClearDetail))
+        ink(mut v, " × ", if v.scope_hovered() { TEXT } else { MUTED }, true)
+    }
+    ink(mut v, "─╮", EDGE)
+}
+
 priv fn details_line(x: Screen, p: Project, plan: Plan, j: u64, col: Cols, list: Vec<Fact>, tree: Vec<Leaf>, mut v: tui.View<Act>) {
-    let half = x.facts_width() + 2
+    let (left, right) = x.card()
+    let k = x.skin
     let plain = p.searching() || !p.scope.authors.is_empty()
-    v.row(tui.Box { width: .Fill, height: cells(1), background: hue(SIDEBAR) }) { mut v =>
-        if col.graph > 0 {
-            let passing: Vec<Rail> = if plan.open is .Some(i) { if plain { [] } else { rail_passing(p.repo.log[i], p.repo.lanes) } } else { [] }
-            rails(mut v, passing, col.graph)
-        }
-        // A heading says which half the arrow keys move in, and what Enter does there.
-        if j == 0 {
-            v.row(tui.Box { width: cells(half + 1), height: cells(1) }) { mut v =>
-                v.on_click(.Pane(.Facts))
-                ink(mut v, "│ ", RULE)
-                ink(mut v, "Commit", if x.pane == Pane.Facts { ACCENT } else { MUTED }, x.pane == Pane.Facts)
-            }
-            v.row(tui.Box { width: .Fill, height: cells(1) }) { mut v =>
-                v.on_click(.Pane(.Files))
-                ink(mut v, "│ ", RULE)
-                ink(mut v, "Files (${p.detail.files.len()})", if x.pane == Pane.Files { ACCENT } else { MUTED }, x.pane == Pane.Files)
-            }
-            press(mut v, "×", .Do(.ClearDetail), MUTED, SIDEBAR)
-            return
-        }
-        v.row(tui.Box { width: cells(half + 1), height: cells(1), clip: true }) { mut v =>
-            v.on_click(.Pane(.Facts))
-            ink(mut v, "│ ", RULE)
-            let k = x.facts_top + j - 1
-            if k < list.len() {
-                let room = half - 1
-                if !list[k].title.is_empty() {
-                    ink(mut v, "${list[k].title}: ", TEXT, true)
-                    room -= std.num.min(room, list[k].title.len() + 2)
-                }
-                for part in list[k].parts {
-                    let text = fitted(part.text, room)
-                    room -= std.num.min(room, std.text.str_width(text))
-                    if text.is_empty() { break }
-                    v.text(text, .{ foreground: hue(part.rgb), underline: part.rgb == LINK })
-                    if part.msg is .Some(msg) { v.on_click(.Do(msg.clone())) }
-                }
+    if col.graph > 0 {
+        let passing: Vec<Rail> = if plan.open is .Some(i) { if plain { [] } else { rail_passing(p.repo.log[i], p.repo.lanes) } } else { [] }
+        rails(mut v, passing, col.graph)
+    }
+    if j == 0 { card_top(x, p, mut v); return }
+    if j + 1 == plan.details {
+        // Drag this edge to make the card taller.
+        ink(mut v, "╰${"─".repeat(left)}┴${"─".repeat(right)}╯", if x.grab == Grab.Edge { ACCENT } else { EDGE })
+        return
+    }
+    let y = j - 1
+    let body = plan.body()
+    ink(mut v, "│", EDGE)
+    v.row(tui.Box { width: cells(left), height: cells(1), background: hue(CARD), clip: true, padding: tui.Insets.x(1) }) { mut v =>
+        v.on_click(.Pane(.Facts))
+        let n = x.facts_top + y
+        if n >= list.len() { return }
+        let room = less(left, 2)
+        let fact = list[n]
+        if !fact.title.is_empty() {
+            let title = ui.tokens.fit(fact.title, room, .Right)
+            v.text(title, .{ width: cells(11), foreground: hue(MUTED) })
+            room = less(room, 11)
+            if (fact.title == "Author" || fact.title == "Committer") && room > 20 {
+                avatar(mut v, k, fact.parts[0].text.trim(), CARD)
+                gap(mut v, 1)
+                room -= 5
             }
         }
-        ink(mut v, "│", RULE)
-        let k = x.files_top + j - 1
-        if k >= tree.len() {
-            if k == 0 { ink(mut v, " No file changes", MUTED) }
-            return
-        }
-        let leaf = tree[k]
-        let here = x.pane == Pane.Files && k == x.file
-        v.row(tui.Box { width: .Fill, height: cells(1), background: hue(if here { BARLIGHT } else { SIDEBAR }), hover_background: hue(HOVER), clip: true }) { mut v =>
-            v.on_click(.Pick(k))
-            gap(mut v, 1 + leaf.depth * 2)
-            if leaf.file is .Some(f) {
-                let file = p.detail.files[f]
-                ink(mut v, "${file.status} ", status_color(file.status), true)
-                ink(mut v, safe(if file.source.is_empty() { leaf.name.clone() } else { "${leaf.name}  ←  ${file.source}" }), status_color(file.status))
-            } else { ink(mut v, "▾ ${safe(leaf.name)}", TEXT) }
+        for part in fact.parts {
+            let text = fitted(part.text, room)
+            room = less(room, std.text.str_width(text))
+            if text.is_empty() { break }
+            v.text(text, .{ foreground: hue(part.rgb), underline: part.rgb == LINK, bold: fact.title.is_empty() && n > 0 && list[n - 1].parts.is_empty() })
+            if part.msg is .Some(msg) { v.on_click(.Do(msg.clone())) }
         }
     }
+    // The frame doubles as a scrollbar for each half.
+    let bar = thumb(list.len(), body, x.facts_top)
+    let on = y >= bar.0 && y < bar.0 + bar.1
+    ink(mut v, if on { "┃" } else { "│" }, if on { 0x7a7a7a } else { EDGE })
+    let n = x.files_top + y
+    if n < tree.len() {
+        let leaf = tree[n]
+        let here = x.pane == Pane.Files && n == x.file
+        v.row_keyed("leaf", tui.Box { width: cells(right), height: cells(1), clip: true }) { mut v =>
+            v.on_click(.Pick(n))
+            let bg = if here { BARLIGHT } else if v.scope_hovered() { HOVER } else { CARD }
+            v.row(tui.Box { width: .Fill, height: cells(1), background: hue(bg) }) { mut v =>
+                ink(mut v, if here { "▎" } else { " " }, ACCENT)
+                gap(mut v, leaf.depth * 2)
+                if leaf.file is .Some(f) {
+                    let file = p.detail.files[f]
+                    let color = status_color(file.status)
+                    ink(mut v, k.icon(.File), color)
+                    v.text(safe(if file.source.is_empty() { leaf.name.clone() } else { "${leaf.name}  ←  ${file.source}" }), .{ width: .Fill, foreground: hue(color) })
+                    ink(mut v, " ${file.status} ", color, true)
+                } else {
+                    ink(mut v, if k.rich { k.icon(.Folder) } else { "▾ " }, 0xc5a572)
+                    ink(mut v, safe(leaf.name), SOFT)
+                }
+            }
+        }
+    } else {
+        v.text(if n == 0 { " No file changes" } else { "" }, .{ width: cells(right), foreground: hue(MUTED), background: hue(CARD) })
+    }
+    let files = thumb(tree.len(), body, x.files_top)
+    let held = y >= files.0 && y < files.0 + files.1
+    ink(mut v, if held { "┃" } else { "│" }, if held { 0x7a7a7a } else { EDGE })
 }
 
 fn history_lines(x: Screen, mut v: tui.View<Act>) {
@@ -293,58 +396,104 @@ fn history_lines(x: Screen, mut v: tui.View<Act>) {
     let plan = x.plan()
     let list = if plan.details > 0 { facts(p, x.facts_width()) } else { [] }
     let tree = if plan.details > 0 { file_tree(p.detail.files) } else { [] }
-    column_line(col, mut v)
-    let first = x.head_lines()
-    for y in 0..x.list_height() {
-        match plan.at(x.top + y) {
-            .Commit(i) => if p.searching() { commit_line(x, p, p.found, i, col, first + y, mut v) } else { commit_line(x, p, p.repo.log, i, col, first + y, mut v) }
-            .Details(j) => details_line(x, p, plan, j, col, list, tree, mut v)
-            .More => v.row(tui.Box { width: .Fill, height: cells(1), justify: .Center }) { mut v => press(mut v, "Load More Commits (L)", .Load, TEXT) }
-            .Blank => {
-                let ready = !p.searching() || p.found_for == p.search.trim()
-                if y == 0 && ready { ink(mut v, if p.searching() { "  No commit matches “${safe(p.search.trim())}”" } else { "  No commits yet" }, MUTED) }
-                else { v.spacer(.Fill, cells(1)) }
+    column_line(x, col, mut v)
+    let h = x.list_height()
+    let bar = thumb(plan.total(), h, x.top)
+    for y in 0..h {
+        v.row_keyed("line$y", tui.Box { width: .Fill, height: cells(1) }) { mut v =>
+            v.row(tui.Box { width: cells(less(x.width, 1)), height: cells(1), clip: true }) { mut v =>
+                match plan.at(x.top + y) {
+                    .Commit(i) => if p.searching() { commit_line(x, p, p.found, i, col, y, mut v) } else { commit_line(x, p, p.repo.log, i, col, y, mut v) }
+                    .Details(j) => details_line(x, p, plan, j, col, list, tree, mut v)
+                    .More => {
+                        push_right(mut v)
+                        button(mut v, x.skin, "more", "Load more commits", .Load, Look { behind: BG })
+                        push_right(mut v)
+                    }
+                    .Blank => {
+                        let ready = !p.searching() || p.found_for == p.search.trim()
+                        if y == 0 && ready { ink(mut v, if p.searching() { "  No commit matches “${safe(p.search.trim())}”" } else { "  No commits yet" }, MUTED) }
+                    }
+                }
+            }
+            bar_cell(mut v, bar, y, x.grab == Grab.List)
+        }
+    }
+}
+
+fn status_line(x: Screen, mut v: tui.View<Act>) {
+    let s = x.s
+    let k = x.skin
+    let list: Vec<(str, str)> = if !x.project() { [("o", "Open a repository"), ("?", "Keys"), ("q", "Quit")] }
+        else if x.query_open { [("↑↓", "Move"), ("Enter", "Keep results"), ("Esc", "Clear")] }
+        else if x.pane == Pane.Files { [("↑↓", "File"), ("Enter", "Diff"), ("Tab", "Message"), ("Esc", "Close")] }
+        else if x.pane == Pane.Facts { [("↑↓", "Scroll"), ("Tab", "History"), ("Esc", "Close")] }
+        else { [("↑↓", "Move"), ("Enter", "Details"), ("m", "Menu"), ("b", "Branch"), ("/", "Search"), ("?", "Keys"), ("q", "Quit")] }
+    v.row(tui.Box { width: .Fill, height: cells(1), background: hue(BAR), clip: true }) { mut v =>
+        let used: u64 = 1
+        if x.project() {
+            let r = s.projects[s.active].repo
+            let track = "${if r.ahead > 0 { " ↑${r.ahead}" } else { "" }}${if r.behind > 0 { " ↓${r.behind}" } else { "" }}"
+            let name = " ${k.icon(.Branch)}${fitted(r.head(), std.num.max(8u64, x.width / 3))}$track "
+            v.text(name, .{ foreground: hue(0xffffff), background: hue(0x1f5f94), bold: true })
+            if k.rich { ink(mut v, "\u{e0b4}", 0x1f5f94) }
+            used += std.text.str_width(name) + 2
+            if r.changed_files > 0 && x.width >= 70 {
+                let changed = "${k.icon(.Pencil)}${r.changed_files} uncommitted "
+                ink(mut v, " $changed", GOLD)
+                used += std.text.str_width(changed) + 1
+            }
+            gap(mut v, 1)
+        }
+        let busy = s.busy() && !s.refreshing
+        let doing = if busy { "${spinner(k.beat)} ${fitted(s.running, x.width / 3)} " } else { "" }
+        push_right(mut v)
+        if busy { ink(mut v, doing, ACCENT) }
+        else { hints(mut v, list, less(x.width, used)) }
+    }
+}
+
+/// A message in the corner that goes away by itself.
+fn toast(x: Screen, mut v: tui.View<Act>) {
+    let k = x.skin
+    let room = less(x.width, 8)
+    if x.s.note.is_empty() || room < 12 || x.height < 8 { return }
+    let lines: Vec<str> = []
+    for r in fold(safe(x.s.note), std.num.min(room, 60u64), true).rows { lines.push(safe(x.s.note)[r.from..r.to].clone()) }
+    if !x.clip.is_empty() { lines.push(fitted(x.clip, room)) }
+    let w: u64 = 0
+    for line in lines { w = std.num.max(w, std.text.str_width(line)) }
+    let color = if x.clip.is_empty() { GREEN } else { ACCENT }
+    let lead = if x.clip.is_empty() { k.icon(.Check) } else { k.icon(.Copy) }
+    let extra = std.text.str_width(lead)
+    let look = tui.Overlay { anchor: .Absolute, offset_x: less(x.width, w + extra + 6).to_i16(), offset_y: less(x.height, lines.len() + 4).to_i16(),
+        width: cells(w + extra + 4), background: hue(0x252526), border: .Rounded, border_color: hue(color), padding: tui.Insets.x(1),
+        backdrop: false, trap_focus: false }
+    v.overlay("toast", look) { mut v =>
+        for i in 0..lines.len() {
+            v.row(tui.Box { height: cells(1) }) { mut v =>
+                if i == 0 { ink(mut v, lead, color, true) } else { gap(mut v, extra) }
+                ink(mut v, lines[i], TEXT, !x.clip.is_empty() && i + 1 == lines.len())
             }
         }
     }
 }
 
-/// As many whole hints as fit.
-fn some_hints(hints: str, room: u64) -> str {
-    let out = ""
-    for hint in hints.split("   ") {
-        let next = if out.is_empty() { hint.clone() } else { "$out   $hint" }
-        if std.text.str_width(next) > room { break }
-        out = next
-    }
-    out
-}
-
-/// What the right end of the last line says, and its colour.
-fn standing(x: Screen) -> (str, u32) {
-    let s = x.s
-    if s.busy() && !s.refreshing { return (fitted(s.running, x.width / 2), GOLD) }
-    if !s.note.is_empty() { return (fitted(s.note, x.width / 2), GREEN) }
-    if !x.project() { return ("", SOFT) }
-    let r = s.projects[s.active].repo
-    let track = "${if r.ahead > 0 { " ↑${r.ahead}" } else { "" }}${if r.behind > 0 { " ↓${r.behind}" } else { "" }}"
-    let changed = if r.changed_files > 0 && x.width >= 60 { "   ${r.changed_files} uncommitted" } else { "" }
-    ("${fitted(r.head(), x.width / 3)}$track$changed", SOFT)
-}
-
-fn hint_line(x: Screen, mut v: tui.View<Act>) {
-    let list = if !x.project() { "o open a repository   ? keys   q quit" }
-        else if x.query_open { "Type to search   ↑↓ move   Enter keep results   Esc clear" }
-        else if x.pane == Pane.Files { "↑↓ file   Enter diff   Tab message   Esc close" }
-        else if x.pane == Pane.Facts { "↑↓ scroll   Tab history   Esc close" }
-        else { "↑↓ move   Enter details   m menu   b branch   / search   ? keys   q quit" }
-    let (now, color) = standing(x)
-    let used = std.text.str_width(now) + 5
-    let hints = some_hints(list, x.width - std.num.min(x.width, used))
-    v.row(tui.Box { width: .Fill, height: cells(1), background: hue(BAR), clip: true }) { mut v =>
-        ink(mut v, " $hints", MUTED)
-        push_right(mut v)
-        ink(mut v, "$now ", color)
+priv fn welcome(x: Screen, mut v: tui.View<Act>) {
+    v.col(tui.Box { width: .Fill, height: .Fill, align: .Center, justify: .Center }) { mut v =>
+        let root = if x.s.projects.is_empty() { "" } else { x.s.projects[x.s.active].repo.root.clone() }
+        ink(mut v, "●─╮  ", lane_ink(0))
+        ink(mut v, "● ●  ", lane_ink(1))
+        ink(mut v, "●─╯  ", lane_ink(0))
+        gap(mut v, 1)
+        ink(mut v, APP_NAME, TEXT, true)
+        gap(mut v, 1)
+        if x.s.busy() { ink(mut v, "${spinner(x.skin.beat)} Opening repository…", MUTED) }
+        else {
+            ink(mut v, if root.is_empty() { "See the branches, commits and changes of a repository." } else { "Repository unavailable: ${safe(root)}" }, MUTED)
+            gap(mut v, 1)
+            button(mut v, x.skin, "open", "Open a repository", .Do(.Show(.Projects)), Look { fg: 0xffffff, bg: BUTTON, hover: 0x1a8ce0, behind: BG, bold: true })
+        }
     }
 }
 
@@ -352,19 +501,15 @@ fn draw_screen(x: Screen, mut v: tui.View<Act>) {
     v.col(tui.Box { width: .Fill, height: .Fill, background: hue(BG) }) { mut v =>
         tab_line(x, mut v)
         if x.project() {
+            if x.skin.roomy { tab_edge(x, mut v) }
             tool_line(x, mut v)
+            if x.skin.roomy { half_line(mut v, TOOLS, BG, x.width) }
             let r = x.s.projects[x.s.active].repo
-            if !r.operation.is_empty() { operation_line(r, mut v) }
+            if !r.operation.is_empty() { operation_line(r, x.skin, mut v) }
             history_lines(x, mut v)
-        } else {
-            v.col(tui.Box { width: .Fill, height: .Fill, align: .Center, justify: .Center }) { mut v =>
-                let root = if x.s.projects.is_empty() { "" } else { x.s.projects[x.s.active].repo.root.clone() }
-                ink(mut v, APP_NAME, TEXT, true)
-                gap(mut v, 1)
-                ink(mut v, if x.s.busy() { "Opening repository…" } else if root.is_empty() { "Press o to open a repository" } else { "Repository unavailable: ${safe(root)}" }, MUTED)
-            }
-        }
-        hint_line(x, mut v)
+        } else { welcome(x, mut v) }
+        status_line(x, mut v)
     }
     if x.s.panel != Panel.None { panels(x, mut v) }
+    toast(x, mut v)
 }

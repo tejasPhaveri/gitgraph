@@ -37,18 +37,18 @@ test "keys open a commit, its menu and a form, and the form changes the reposito
         let x = Screen { s: boot(g, Launch { paths: [root.clone()] }, Session {}) }
         let app = tui.TestApp.new<Act>(120, 30)
         show(mut app, mut x, g)
-        assert app.contains("Fourth") && app.contains("First") && !app.contains("Files (")
+        assert app.contains("Fourth") && app.contains("First") && !app.contains("Files 1")
         assert !hit(mut app, mut x, g, terminal.KEY_ENTER)
-        assert app.contains("Files (1)") && app.contains("a file.txt")
+        assert app.contains("Files 1") && app.contains("a file.txt")
         // Tab moves to the files, and Enter there opens the diff.
         let _ = hit(mut app, mut x, g, terminal.KEY_TAB)
         assert x.pane == Pane.Files
         let _ = hit(mut app, mut x, g, terminal.KEY_ENTER)
         assert x.s.panel == Panel.Patch && app.contains("+ two") && app.contains("Unified")
         let _ = hit(mut app, mut x, g, 'v')
-        assert app.contains("Side by side")
+        assert x.s.split_diff && app.contains("Side by side")
         for _ in 0..3 { let _ = hit(mut app, mut x, g, terminal.KEY_ESCAPE) }
-        assert x.s.panel == Panel.None && !app.contains("Files (")
+        assert x.s.panel == Panel.None && !app.contains("Files 1")
         // The second row's menu acts on that commit.
         let _ = hit(mut app, mut x, g, terminal.KEY_DOWN)
         let _ = hit(mut app, mut x, g, 'm')
@@ -79,7 +79,7 @@ test "a dangerous action waits on Cancel" {
         let before = x.s.projects[0].repo.oid.clone()
         act_on(mut x, .Do(.Start(.Reset, x.s.projects[0].repo.log[2].oid.clone())))
         show(mut app, mut x, g)
-        assert x.s.panel == Panel.Form && app.contains("▸ Cancel")
+        assert x.s.panel == Panel.Form && app.contains("Cancel")
         let _ = hit(mut app, mut x, g, terminal.KEY_ENTER)
         assert x.s.panel == Panel.None && execute(g, root, ["rev-parse", "HEAD"])?.trim() == before
     }
@@ -144,4 +144,101 @@ test "launch options" {
     let o = launch_options(["--no-session", "--repo", "/a", "/b c"])
     assert o.clean && o.paths == ["/a", "/b c"] && o.wrong.is_empty()
     assert launch_options(["--bogus"]).wrong == "--bogus"
+}
+
+fn mouse(mut app: tui.TestApp<Act>, mut x: Screen, g: Git, kind: u8, col: u64, row: u64) needs { std.sys.Process, std.sys.Fs } {
+    let _ = hear_event(mut x, terminal.Event.Mouse { kind, button: 0, col: col.to_u32(), row: row.to_u32(), mods: 0 }, [])
+    show(mut app, mut x, g)
+}
+
+test "the mouse drags the details' lower edge and the history's scrollbar" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-tui")?
+        defer tmp.close_quiet()
+        let g = git_host()
+        let root = slashes(tmp.path())
+        make_repo(g, root)?
+        for i in 0..40 { let _ = execute(g, root, ["commit", "--allow-empty", "-m", "Step $i"])? }
+        let x = Screen { s: boot(g, Launch { paths: [root.clone()] }, Session {}) }
+        let app = tui.TestApp.new<Act>(120, 30)
+        show(mut app, mut x, g)
+        mouse(mut app, mut x, g, terminal.MOUSE_PRESS, 119, x.head_lines() + x.list_height() - 1)
+        assert x.grab == Grab.List && app.contains("First")
+        // Off the bar, the button still holds it.
+        mouse(mut app, mut x, g, terminal.MOUSE_DRAG, 60, x.head_lines())
+        assert x.top == 0 && app.contains("Step 39")
+        mouse(mut app, mut x, g, terminal.MOUSE_RELEASE, 60, x.head_lines())
+        assert x.grab == Grab.None
+        let _ = hit(mut app, mut x, g, terminal.KEY_ENTER)
+        let tall = x.plan().details
+        let edge = x.head_lines() + tall
+        mouse(mut app, mut x, g, terminal.MOUSE_PRESS, 60, edge)
+        assert x.grab == Grab.Edge
+        mouse(mut app, mut x, g, terminal.MOUSE_DRAG, 60, edge + 3)
+        assert x.plan().details == tall + 3
+        mouse(mut app, mut x, g, terminal.MOUSE_RELEASE, 60, edge + 3)
+        mouse(mut app, mut x, g, terminal.MOUSE_DRAG, 60, edge)
+        assert x.plan().details == tall + 3
+    }
+}
+
+test "where the terminal drops copies, the text stays on screen until newer news" {
+    provide { std.sys.Host } {
+        let g = git_host()
+        let x = Screen { s: boot(g, Launch { paths: [] }, Session {}), deaf: true }
+        let app = tui.TestApp.new<Act>(100, 30)
+        x.s.copy = "0123456789abcdef"
+        carry_out(mut x, g, "")
+        show(mut app, mut x, g)
+        assert x.s.copy.is_empty() && app.contains("Hold Shift") && app.contains("0123456789abcdef")
+        x.s.note = "Fetched"
+        carry_out(mut x, g, "")
+        show(mut app, mut x, g)
+        assert app.contains("Fetched") && !app.contains("0123456789abcdef")
+    }
+}
+
+test "scrollbar handles reach both ends and come back to the same place" {
+    assert thumb(10, 10, 0) == (0, 0) && thumb(0, 0, 0) == (0, 0)
+    assert thumb(100, 10, 0) == (0, 1) && thumb(100, 10, 90) == (9, 1)
+    assert dragged(100, 10, 0) == 0 && dragged(100, 10, 9) == 90 && dragged(100, 10, 500) == 90
+    assert dragged(5, 10, 3) == 0
+}
+
+test "initials for people" {
+    assert initials("Mira Chen") == "MC" && initials("TejasPhaveri") == "TP" && initials("renovate-bot").upper() == "RB"
+    let _ = initials("")
+    let _ = initials("李")
+}
+
+test "only terminals known to draw the shapes get them" {
+    assert draws_shapes("t3code", "") && draws_shapes("", "xterm-kitty")
+    assert !draws_shapes("Apple_Terminal", "xterm-256color")
+}
+
+test "the toolbar keeps its buttons apart at every width" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("dal-gitgraph-tui")?
+        defer tmp.close_quiet()
+        let g = git_host()
+        let root = slashes(tmp.path())
+        make_repo(g, root)?
+        let _ = execute(g, root, ["remote", "add", "origin", "https://example.invalid/a.git"])?
+        for named in [false, true] {
+            let x = Screen { s: boot(g, Launch { paths: [root.clone()] }, Session {}) }
+            settle(mut x, g)
+            x.s.projects[0].repo.ahead = 12
+            if named { x.s.projects[0].scope.refs = ["a-branch-with-a-rather-long-name"]; x.s.projects[0].scope.authors = ["Somebody With A Long Name"] }
+            let wrong: Vec<str> = []
+            for w in 70u64..190 {
+                let app = tui.TestApp.new<Act>(w.to_u32().to_u16(), 30)
+                let _ = app.draw { mut v => frame(mut x, mut v) }
+                let line = app.row(2)
+                if !(line.contains("▾   ") && line.contains("Search") && line.contains("Settings   ?")) { wrong.push("$w: $line") }
+                if w >= 110 { if !line.contains("Push 12   ") { wrong.push("$w: $line") } }
+            }
+            for line in wrong { std.sys.Stdio.eprintln(line) }
+            assert wrong.is_empty()
+        }
+    }
 }

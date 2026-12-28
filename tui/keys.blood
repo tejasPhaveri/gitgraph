@@ -67,8 +67,8 @@ fn act_on(mut x: Screen, move act: Act) {
             let r = x.sheet.rows[row]
             respond(mut x.s, .Reveal(Opening { at: r.at, top: r.hidden }))
         }
-        .Keys => respond(mut x.s, .Show(.Help))
-        .Wake | .Second | .Quit => {}
+        .Turn(forward) => next_file(mut x, forward)
+        .Wake | .Second | .Beat | .Quit => {}
     }
 }
 
@@ -118,9 +118,9 @@ fn wheel(mut x: Screen, down: bool, col: u64, row: u64) {
         if plan.at(x.top + row - x.head_lines()) is .Details(_) {
             // The half under the pointer scrolls while it has more to show.
             let c = x.cols()
-            let body = plan.details - 1
+            let body = plan.body()
             let p = x.s.projects[x.s.active]
-            if col < c.graph + x.facts_width() + 3 {
+            if col < c.graph + x.card().0 + 2 {
                 let n = facts(p, x.facts_width()).len()
                 if n > body { x.facts_top = shifted(x.facts_top, by, n - body + 1); return }
             } else {
@@ -240,9 +240,9 @@ priv fn history_key(mut x: Screen, code: u32) {
             if names.is_empty() { x.s.note = "No branch or tag on this commit" } else { respond(mut x.s, .BranchMenu(names[0], spot)) }
         }
         '/' => respond(mut x.s, .FocusSearch)
-        'B' => respond(mut x.s, .Drop(.Branches, Spot { x: 2.0, y: 2.0 }))
-        'A' => respond(mut x.s, .Drop(.Authors, Spot { x: 30.0, y: 2.0 }))
-        'C' => respond(mut x.s, .Drop(.ColumnMenu, Spot { x: 2.0, y: 3.0 }))
+        'B' => respond(mut x.s, .Drop(.Branches, Spot { x: 1.0, y: x.menu_row() }))
+        'A' => respond(mut x.s, .Drop(.Authors, Spot { x: (std.text.str_width(tools(x).refs) + 4).to_f32(), y: x.menu_row() }))
+        'C' => respond(mut x.s, .Drop(.ColumnMenu, Spot { x: 2.0, y: x.head_lines().to_f32() }))
         'h' => respond(mut x.s, .ToggleRemotes)
         'L' => if x.plan().more { respond(mut x.s, .More) }
         'c' => respond(mut x.s, .Start(.Create, "HEAD"))
@@ -372,10 +372,37 @@ fn hear_event(mut x: Screen, ev: terminal.Event, rx: [u8]) -> bool {
             if kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN {
                 wheel(mut x, kind == terminal.MOUSE_SCROLL_DOWN, col.to_u64(), row.to_u64())
             } else if kind == terminal.MOUSE_PRESS && button == 2 { right_click(mut x, col.to_u64(), row.to_u64()) }
+            else if kind == terminal.MOUSE_PRESS && button == 0 { take_hold(mut x, col.to_u64(), row.to_u64()); drag(mut x, row.to_u64()) }
+            else if kind == terminal.MOUSE_DRAG { drag(mut x, row.to_u64()) }
+            else if kind == terminal.MOUSE_RELEASE { x.grab = .None }
         }
         _ => {}
     }
     false
+}
+
+/// A press on a scrollbar or on the card's lower edge holds it until the button is let go.
+priv fn take_hold(mut x: Screen, col: u64, row: u64) {
+    x.grab = .None
+    if x.s.panel == Panel.Patch { if col + 1 >= x.width && row >= 1 && row <= x.patch_height() { x.grab = .Diff }; return }
+    if x.s.panel != Panel.None || !x.project() || row < x.head_lines() || row >= x.head_lines() + x.list_height() { return }
+    let plan = x.plan()
+    if col + 1 >= x.width { if plan.total() > x.list_height() { x.grab = .List }; return }
+    if plan.at(x.top + row - x.head_lines()) is .Details(j) { if j + 1 == plan.details && col >= x.cols().graph { x.grab = .Edge } }
+}
+
+priv fn drag(mut x: Screen, row: u64) {
+    match x.grab {
+        .None => {}
+        .Diff => x.diff_top = dragged(x.sheet.strips.len(), x.patch_height(), less(row, 1))
+        .List => x.top = dragged(x.plan().total(), x.list_height(), less(row, x.head_lines()))
+        .Edge => {
+            let plan = x.plan()
+            let line = x.top + less(row, x.head_lines())
+            let first = if plan.open is .Some(i) { i + 1 } else { plan.count }
+            x.tall = .Some(std.num.max(5u64, less(line + 1, first)))
+        }
+    }
 }
 
 priv fn right_click(mut x: Screen, col: u64, row: u64) {

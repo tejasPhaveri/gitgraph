@@ -5,6 +5,8 @@ const USAGE: str = "DAL-gitgraph in a terminal.
   dal-gitgraph-tui [PATH...]     open these repositories, or the one you are in
 
   --no-session                   don't read or save tabs and settings
+  --icons on|off                 rounded shapes and icons. They are on by themselves in
+                                 T3 Code, Ghostty, kitty and WezTerm
   --self-update                  install the newest release
   --version                      print the version"
 
@@ -19,6 +21,7 @@ struct Launch {
     render: str = ""
     press: str = ""
     wrong: str = ""
+    icons: str = ""
 }
 
 fn launch_options(args: Vec<str>) -> Launch {
@@ -33,6 +36,7 @@ fn launch_options(args: Vec<str>) -> Launch {
             "--help" | "-h" => o.help = true
             "--self-update" => o.self_update = true
             "--update-feed" => { o.feed = value.clone(); i += 1 }
+            "--icons" => { o.icons = value.clone(); i += 1 }
             "--render" => { o.render = value.clone(); o.clean = true; i += 1 }
             "--press" => { o.press = value.clone(); i += 1 }
             _ => if args[i].starts_with("-") { o.wrong = args[i].clone() } else { o.paths.push(args[i].clone()) }
@@ -86,17 +90,29 @@ fn has_browser() -> bool needs { std.sys.Env } {
     std.os.target() is .MacOs || std.sys.Env.var("DISPLAY").is_some() || std.sys.Env.var("WAYLAND_DISPLAY").is_some()
 }
 
+const COPY_BY_HAND: str = "T3 Code can't copy from here. Hold Shift, drag over the text, then copy it."
+const OPEN_BY_HAND: str = "Open this link with ⌘ or Ctrl and a click"
+
 fn carry_out(mut x: Screen, g: Git, file: str) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    // A newer message takes the place of the text left for copying.
+    if !x.clip.is_empty() && x.s.note != COPY_BY_HAND && x.s.note != OPEN_BY_HAND { x.clip = ""; x.noted = 0 }
     if !x.s.url.is_empty() {
         let url = x.s.url.clone()
         x.s.url = ""
         let opener = if std.os.target() is .MacOs { "/usr/bin/open" } else { "xdg-open" }
         let opened = has_browser() && (url.starts_with("https://") || url.starts_with("http://")) && (try run_tool(g, opener, [url.clone()], 10)) is .Ok(_)
         if opened { x.s.note = "Opened in your browser" }
+        else if x.deaf { x.s.note = OPEN_BY_HAND; x.clip = url.clone(); x.noted = 0 }
         else { x.s.note = if copy_out(url) { "Link copied: $url" } else { url.clone() } }
     }
     if !x.s.copy.is_empty() {
-        x.s.note = if copy_out(x.s.copy) { "Sent to your terminal's clipboard" } else { "Too much to copy" }
+        x.clip = ""
+        x.noted = 0
+        if x.deaf {
+            // Its terminal drops copies from programs, so leave the text where the mouse can take it.
+            x.s.note = COPY_BY_HAND
+            if x.s.copy.lines().len() == 1 { x.clip = x.s.copy.clone() }
+        } else { x.s.note = if copy_out(x.s.copy) { "Copied" } else { "Too much to copy" } }
         x.s.copy = ""
     }
     if x.s.persist {
@@ -112,7 +128,7 @@ fn second(mut x: Screen) -> bool {
     if x.s.note.is_empty() || x.s.busy() { x.noted = 0 }
     else {
         x.noted += 1
-        if x.noted >= 5 { x.noted = 0; respond(mut x.s, .Dismiss); changed = true }
+        if x.noted >= if x.clip.is_empty() { 4 } else { 20 } { x.noted = 0; x.clip = ""; respond(mut x.s, .Dismiss); changed = true }
     }
     if x.seconds % 15 == 0 && !x.s.busy() && !x.s.projects.is_empty() && x.s.panel == Panel.None { respond(mut x.s, .AutoRefresh) }
     if x.s.updater.checks_itself() && (x.seconds == 15 || x.seconds % 3600 == 0) { respond(mut x.s, .CheckUpdate(false)) }
@@ -139,15 +155,23 @@ fn update_work(g: Git, orders: std.sync.Channel<Order>, news: std.sync.Channel<N
     }
 }
 
-fn tick(stop: std.sync.Channel<bool>, inbox: std.sync.Channel<Act>, waker: terminal.Waker) needs { terminal.TermWakeSys } {
+/// `true` on `pace` asks for ten beats a second while something is running, `false` for one.
+fn tick(pace: std.sync.Channel<bool>, inbox: std.sync.Channel<Act>, waker: terminal.Waker) needs { terminal.TermWakeSys } {
+    let fast = false
+    let beats: u64 = 0
     loop {
-        if !(stop.recv_timeout(1000000000) is .Err(.Timeout)) { break }
-        let _ = inbox.try_send(.Second)
+        match pace.recv_timeout(if fast { 100000000 } else { 1000000000 }) {
+            .Ok(wanted) => { fast = wanted; beats = 0; continue }
+            .Err(.Timeout) => {}
+            .Err(_) => break
+        }
+        beats += 1
+        if fast && beats % 10 != 0 { let _ = inbox.try_send(.Beat) } else { let _ = inbox.try_send(.Second) }
         let _ = waker.wake()
     }
 }
 
-fn hand_over(mut x: Screen, jobs: std.sync.Channel<Job>, pulls: std.sync.Channel<Job>, orders: std.sync.Channel<Order>) {
+fn hand_over(mut x: Screen, jobs: std.sync.Channel<Job>, pulls: std.sync.Channel<Job>, orders: std.sync.Channel<Order>, pace: std.sync.Channel<bool>) {
     if move x.s.pending is .Some(job) {
         x.s.pending = .None
         if jobs.try_send(move job) is .Err(_) { x.s.running = ""; report(mut x.s, "Could not queue a Git command.") }
@@ -159,6 +183,8 @@ fn hand_over(mut x: Screen, jobs: std.sync.Channel<Job>, pulls: std.sync.Channel
     }
     if move x.s.updater.order is .Some(order) { if orders.try_send(move order) is .Err(_) { x.s.updater.stage = .Idle } }
     x.s.updater.order = .None
+    let moving = (x.s.busy() && !x.s.refreshing) || x.s.updater.moving()
+    if moving != x.moving { x.moving = moving; let _ = pace.try_send(moving) }
 }
 
 fn take_in(mut x: Screen, replies: std.sync.Channel<Answer>, news: std.sync.Channel<News>) {
@@ -175,6 +201,7 @@ fn take_in(mut x: Screen, replies: std.sync.Channel<Answer>, news: std.sync.Chan
 fn frame(mut x: Screen, mut v: tui.View<Act>) {
     x.width = v.width().to_u64()
     x.height = v.height().to_u64()
+    x.skin.roomy = x.height >= 24
     arrange(mut x)
     x.diff_top = std.num.min(x.diff_top, x.patch_end())
     if x.typing() is .Some(f) { let _ = editor(mut x, f) }
@@ -235,6 +262,9 @@ pub fn main() -> u8 {
         let file = session_file(base, "DAL-gitgraph-tui")
         let session = load_session(file)
         let x = Screen { s: boot(g, o, session) }
+        let program = std.sys.Env.var("TERM_PROGRAM") ?? ""
+        x.skin.rich = if o.icons.is_empty() { o.render.is_empty() && draws_shapes(program, std.sys.Env.var("TERM") ?? "") } else { o.icons == "on" }
+        x.deaf = program == "t3code"
         if !o.render.is_empty() { return print_frame(mut x, g, o) }
         x.s.updater = Updater { place: find_place(base), feed: o.feed.clone(), manual: session.manual_updates }
         let config = tui.RunConfig { title: APP_NAME }
@@ -248,45 +278,46 @@ pub fn main() -> u8 {
         let replies = std.sync.Channel.unbounded<Answer>()
         let orders = std.sync.Channel.unbounded<Order>()
         let news = std.sync.Channel.unbounded<News>()
-        let stop = std.sync.Channel.unbounded<bool>()
+        let pace = std.sync.Channel.unbounded<bool>()
         defer inbox.release()
         defer jobs.release()
         defer pulls.release()
         defer replies.release()
         defer orders.release()
         defer news.release()
-        defer stop.release()
+        defer pace.release()
         let status = scope {
             let worker = fork { work(g, jobs, replies, inbox, waker) }
             let github = fork { work(g, pulls, replies, inbox, waker) }
             let updates = fork { update_work(g, orders, news, inbox, waker) }
-            let clock = fork { tick(stop, inbox, waker) }
-            hand_over(mut x, jobs, pulls, orders)
+            let clock = fork { tick(pace, inbox, waker) }
+            hand_over(mut x, jobs, pulls, orders, pace)
             let status = tui.run(mut rt, mut x, config, wake, inbox,
                 { mut x, mut v => frame(mut x, mut v) },
                 { mut x, move act =>
                     let quiet = false
                     match move act {
                         .Wake => take_in(mut x, replies, news)
-                        .Second => quiet = !second(mut x)
+                        .Second => { x.skin.beat += 1; quiet = !second(mut x) && !(x.s.busy() && !x.s.refreshing) }
+                        .Beat => x.skin.beat += 1
                         other => act_on(mut x, move other)
                     }
                     carry_out(mut x, g, file)
-                    hand_over(mut x, jobs, pulls, orders)
+                    hand_over(mut x, jobs, pulls, orders, pace)
                     if x.s.quit { x.farewell = "Updated to version ${x.s.updater.offer.version}. Start dal-gitgraph-tui again to use it."; .Quit }
                     else if quiet { .None } else { .Redraw }
                 },
                 { mut x, ev, rx =>
                     let leave = hear_event(mut x, ev, rx)
                     carry_out(mut x, g, file)
-                    hand_over(mut x, jobs, pulls, orders)
-                    let still = if ev is .Mouse { kind, .. } { kind != terminal.MOUSE_PRESS && kind != terminal.MOUSE_SCROLL_UP && kind != terminal.MOUSE_SCROLL_DOWN } else { false }
+                    hand_over(mut x, jobs, pulls, orders, pace)
+                    let still = if ev is .Mouse { kind, .. } { kind != terminal.MOUSE_PRESS && kind != terminal.MOUSE_RELEASE && !(kind == terminal.MOUSE_DRAG && x.grab != Grab.None) && kind != terminal.MOUSE_SCROLL_UP && kind != terminal.MOUSE_SCROLL_DOWN } else { false }
                     if leave { .Quit } else if still { .None } else { .Redraw }
                 })
             jobs.close()
             pulls.close()
             orders.close()
-            stop.close()
+            pace.close()
             worker.join_ok()
             github.join_ok()
             updates.join_ok()

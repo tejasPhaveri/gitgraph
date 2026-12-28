@@ -55,9 +55,10 @@ gh release download --repo DevAccel-Labs/DAL-gitgraph --clobber \
 chmod +x ~/.local/bin/dal-gitgraph-tui
 ```
 
-Then run `dal-gitgraph-tui` inside a repository, or give it one or more paths. If the command isn't found, add `~/.local/bin` to your `PATH`. Press **?** for every key. The mouse works too: click a commit to open it, click a branch label for its menu, right-click for the commit menu, and scroll with the wheel.
+Then run `dal-gitgraph-tui` inside a repository, or give it one or more paths. If the command isn't found, add `~/.local/bin` to your `PATH`. Press **?** for every key. The mouse works too: click a commit to open it, click a branch label for its menu, right-click for the commit menu, scroll with the wheel, and drag a scrollbar or the lower edge of the details to move it.
 
-- **y** and the Copy menu items use the clipboard of the terminal in front of you, if it allows that (OSC 52).
+- **y** and the Copy menu items use the clipboard of the terminal in front of you, if it allows that (OSC 52). T3 Code's terminal doesn't, so there the app shows the text: hold Shift, drag over it and copy it as usual.
+- Icons and rounded buttons appear by themselves in T3 Code, Ghostty, WezTerm and kitty. In another terminal whose font has [Nerd Font](https://www.nerdfonts.com) symbols, start with `--icons on`. Use `--icons off` for the plain look.
 - Without a browser on that machine, opening a pull request copies its link instead.
 - To compare two commits, open one, move to the other and press **x**.
 - Keep the file's name: the app updates itself only when it is called `dal-gitgraph-tui`. `dal-gitgraph-tui --self-update` updates it without opening it.

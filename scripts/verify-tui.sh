@@ -20,7 +20,7 @@ shows() {
     echo "Drew “$text”."
 }
 shows '' 'Tune the scale bar for short distances'
-shows Enter 'Files (1)'
+shows Enter 'Files 1'
 shows Enter,Tab,Down,Enter 'Unified'
 shows m 'Cherry Pick'
 shows B 'Filter Branches'
@@ -28,7 +28,7 @@ shows '?' 'Keyboard shortcuts'
 # A live session in a pseudo-terminal: move, open a commit, quit.
 (sleep 3; printf 'j\r'; sleep 2; printf q; sleep 2) |
     timeout 60 script -qec "stty rows 30 cols 110; '$exe' --no-session '$repo'" "$scratch/live" >/dev/null
-grep -aq 'Files (' "$scratch/live"
+grep -aq 'Committer' "$scratch/live"
 # It hands the terminal back the way it was.
 grep -aqF "$(printf '\033[?1049l')" "$scratch/live"
 git -C "$repo" status -z --porcelain=v2 >"$scratch/after"
